@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+
+# Release build (build_release.py)
+dist/
+build_release/
+
+# Projects built inside the repository (ngpcraft new / build)
+build/
+bin/
+smoke/
+*.ngc
+*.ngp
+*.ngdbg
+
+# Editors and systems
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
