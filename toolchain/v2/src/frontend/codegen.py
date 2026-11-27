@@ -74,6 +74,7 @@ class Codegen:
     def __init__(self, symtab: SymbolTable) -> None:
         self.w = TacWriter()
         self.symtab = symtab
+        self.w.symtab = symtab
         self._file_path: str = ""
         self._locals: dict[str, int] = {}
         self._local_statics: dict[str, str] = {}
@@ -111,7 +112,7 @@ class Codegen:
             if isinstance(n, (list, tuple)):
                 for x in n:
                     walk(x)
-            elif is_dataclass(n) and not isinstance(n, type):
+            elif is_dataclass(n) and not isinstance(n, type) and not isinstance(n, Type):
                 for f in dc_fields(n):
                     walk(getattr(n, f.name, None))
 
@@ -1304,9 +1305,14 @@ class Codegen:
             return (isinstance(v, Identifier)
                     or (isinstance(v, UnaryOp) and v.op == "&"))
 
+        vus: set = set()
+
         def visit(node):
             if found[0] or node is None:
                 return
+            if isinstance(node, Type) or id(node) in vus:
+                return
+            vus.add(id(node))
             if (isinstance(node, Assignment) and node.op == "="
                     and isinstance(node.target, Identifier)
                     and node.target.name == name
@@ -4159,6 +4165,17 @@ class Codegen:
             return (_en16(v), "int", False)
         v = self._const_int_value(e)
         return None if v is None else (v, "int", False)
+
+    def _sizeof_seul(self, e: Expr) -> bool:
+        if isinstance(e, Sizeof):
+            return True
+        if isinstance(e, (IntLiteral, CharLiteral)):
+            return True
+        if isinstance(e, BinaryOp):
+            return self._sizeof_seul(e.left) and self._sizeof_seul(e.right)
+        if isinstance(e, Cast) and isinstance(e.target_type, IntType):
+            return self._sizeof_seul(e.operand)
+        return False
 
     def _is_literal_only_const(self, e: Expr) -> bool:
         if isinstance(e, (IntLiteral, CharLiteral)):
@@ -8571,7 +8588,9 @@ class Codegen:
                     out.append(f"CARG,T{copy_tid}\n")
                     continue
             if (not isinstance(arg, IntLiteral)
-                    and self._is_literal_only_const(arg)
+                    and (self._is_literal_only_const(arg)
+                         or (self._sizeof_seul(arg)
+                             and not _genv("V2_NO_SIZEOF_ARG_FORMEL")))
                     and self._const_int_value(arg) is not None):
                 cv = self._const_int_value(arg)
                 if formal is not None:
@@ -8899,6 +8918,10 @@ class Codegen:
                     and 4 in (_ct.nbytes, formal.nbytes):
                 at = _ct
         arg_is_byte = isinstance(at, IntType) and at.nbytes == 1
+        if formal is None and not arg_is_byte and isinstance(arg, BinaryOp) \
+                and (self._is_byte_expressible(arg) or self._arbre_octet_xo(arg)) \
+                and not _genv("V2_NO_VARIADIQUE_OCTET_INT"):
+            return TYPE_INT
         if formal is None:
             return TYPE_INT if arg_is_byte else None
         fid = self.w.type_id(formal)

@@ -227,6 +227,51 @@ def _charger_toshiba(chemin: str):
         out.append((etiquette, publics, externs, symboles, secs, sym_secs))
     return out
 
+def _module_t9obj(obj: dict, etiquette: str):
+    secs = []
+    for sd in obj.get("sections", []):
+        secs.append(ObjSection(
+            name=sd["name"].lower(), stype=sd.get("stype", "code"),
+            org=sd.get("org"), displacement=sd.get("displacement", "large"),
+            data=bytearray.fromhex(sd.get("data", "")),
+            patches=sd.get("patches", []), source=obj.get("source", etiquette),
+            obj_file=etiquette, align=int(sd.get("align", 1) or 1),
+            lignes=sd.get("lignes", []), fichier_c=obj.get("fichier_c", ""),
+        ))
+    return (etiquette, set(obj.get("publics", [])), dict(obj.get("externs", {})),
+            {k: int(v) for k, v in obj.get("symbols", {}).items()}, secs,
+            {k: v.lower() for k, v in obj.get("sym_secs", {}).items()})
+
+def _offre_bibliotheque(chemin: str):
+    if chemin.lower().endswith(".t9lib"):
+        with open(chemin, encoding="utf-8") as f:
+            lib = json.load(f)
+        if lib.get("format") != "t9lib" or lib.get("version") != 1:
+            raise ValueError("not a version 1 .t9lib")
+        mods = lib["modules"]
+        offre = {}
+        for i, m in enumerate(mods):
+            for s in m.get("publics", []):
+                offre.setdefault(s, i)
+        nom = os.path.basename(chemin)
+        return offre, (lambda i: _module_t9obj(mods[i], "%s(%s)" % (nom, mods[i].get("source", i))))
+    from rel_input import modules_charges, symboles_offerts
+    offre = symboles_offerts(chemin)
+    tous = modules_charges(chemin)
+
+    def fabrique(i):
+        etiquette, publics, externs, symboles, sections, sym_secs = tous[i]
+        secs = [ObjSection(
+            name=sd["name"].lower(), stype=sd.get("stype", "code"),
+            org=sd.get("org"), displacement=sd.get("displacement", "large"),
+            data=bytearray.fromhex(sd.get("data", "")),
+            patches=sd.get("patches", []), source=etiquette,
+            obj_file=etiquette, align=int(sd.get("align", 1) or 1),
+            ecrits=set(sd.get("ecrits", ())),
+        ) for sd in sections]
+        return (etiquette, publics, externs, symboles, secs, sym_secs)
+    return offre, fabrique
+
 def _tirer_bibliotheques(obj_files: list, errors: list) -> list:
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     sortie = []
@@ -236,7 +281,7 @@ def _tirer_bibliotheques(obj_files: list, errors: list) -> list:
 
     for chemin in obj_files:
         bas = chemin.lower()
-        if bas.endswith(".lib"):
+        if bas.endswith(".lib") or bas.endswith(".t9lib"):
             bibs.append(chemin)
             continue
         if bas.endswith(".rel"):
@@ -257,37 +302,28 @@ def _tirer_bibliotheques(obj_files: list, errors: list) -> list:
         except Exception:
             pass
 
+    offres = []
     for chemin in bibs:
         try:
-            from rel_input import modules_charges, symboles_offerts
-            offre = symboles_offerts(chemin)
-            tous = modules_charges(chemin)
+            offres.append(_offre_bibliotheque(chemin) + (set(),))
         except Exception as e:
             errors.append("Cannot read '%s': %s" % (chemin, e))
-            continue
-        pris: set = set()
-        change = True
-        while change:
-            change = False
-            for nom in sorted(manquants - definis):
+    change = True
+    while change:
+        change = False
+        for nom in sorted(manquants - definis):
+            for offre, fabrique, pris in offres:
                 i = offre.get(nom)
-                if i is None or i in pris:
+                if i is None:
                     continue
-                pris.add(i)
-                etiquette, publics, externs, symboles, sections, sym_secs = tous[i]
-                secs = [ObjSection(
-                    name=sd["name"].lower(), stype=sd.get("stype", "code"),
-                    org=sd.get("org"), displacement=sd.get("displacement", "large"),
-                    data=bytearray.fromhex(sd.get("data", "")),
-                    patches=sd.get("patches", []), source=etiquette,
-                    obj_file=etiquette, align=int(sd.get("align", 1) or 1),
-                    ecrits=set(sd.get("ecrits", ())),
-                ) for sd in sections]
-                sortie.append(("charge", (etiquette, publics, externs, symboles,
-                                          secs, sym_secs)))
-                definis |= publics
-                manquants |= set(externs)
-                change = True
+                if i not in pris:
+                    pris.add(i)
+                    m = fabrique(i)
+                    sortie.append(("charge", m))
+                    definis |= m[1]
+                    manquants |= set(m[2])
+                    change = True
+                break
     return sortie
 
 def link(obj_files: list, lcf_path: str, output_bin: str,

@@ -92,7 +92,18 @@ changing them:
 - Without a makefile (or with a makefile that lists no objects), every `.c` / `.asm` of `src/`
   is compiled, or of the project folder itself when there is no `src/`.
 - `.lib` files at the top of the project (for example a `system.lib` provided by an old
-  template) are linked. No vendor library is included with NgpCraft.
+  template) are linked. They are not needed: NgpCraft ships its own free library
+  (`toolchain/lib`, see its README), linked last, which replaces the original kit's
+  `system.lib` and C runtime (32-bit and floating point helpers, `string.h`, `stdlib.h`,
+  `stdio.h` formatting, `math.h`...). A makefile that asks for `system.lib` or `c900ml.lib`
+  builds without them.
+- `--lib official` links the original kit's libraries instead (`c900ml.lib`, and `system.lib`
+  if present, from the project, its makefile, or `THOME` / `NGPC_TOSHIBA_HOME`), `--lib none`
+  no library; the `NGPCRAFT_LIB` environment variable sets the default.
+- Projects still built with the vendor tools can use the same library too:
+  `toolchain/lib/ngpcraft.lib` is in the vendor `.lib` format, and
+  `toolchain/lib/deployer_projet.py` adds it to a project made from the NgpCraft base template
+  (with the same choice: `NGPC_LIB=ngpcraft|official|none` in its makefile or `build.bat`).
 
 | Option | Meaning |
 |---|---|
@@ -100,6 +111,7 @@ changing them:
 | `--size 2M` | Pad the ROM to a fixed size (flash carts). Default: next power of two, 128 KB minimum. |
 | `-j N` | Number of parallel compile processes. |
 | `-g` | Also write `<ROM>.ngdbg` (source lines and function names) for a debugger. The ROM is identical with or without it. |
+| `--lib ngpcraft\|official\|none` | Library linked last: NgpCraft's free library (default), the original kit's `c900ml.lib`/`system.lib`, or none. Default also set by the `NGPCRAFT_LIB` environment variable. |
 | `VAR=value` | Override a makefile variable, e.g. `SYSTEM_LIB=path/to/system.lib`. |
 
 The first build of a project is slow (the compiler is written in Python); compiled modules are
@@ -151,6 +163,9 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
   `0x600`. Cast to a 16-bit type first: `((unsigned short)6 & 15) << 8`. This is why the
   `RGB()` macro of the example casts each component.
 - `int` is 16 bits; `long` is 32 bits; pointers are 32 bits.
+- **`float` and `double` are not supported yet in your own C code** (the compiler rejects them).
+  The library's floating point routines serve objects built by the vendor compiler, and the
+  library itself.
 - Static variables are **not** cleared at start-up on the real console: initialise them in
   your code.
 - The **watchdog** must be written regularly (`0x4E` to `0x006F`, usually in the vertical blank
@@ -165,6 +180,7 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
 | C compiler | `toolchain/v2/src/frontend/` (C → TAC), `toolchain/v2/src/*.py` (TAC → assembly) |
 | Assembler | `toolchain/v2/src/asm900/` |
 | Linker | `toolchain/tools/t900ld.py`, `toolchain/tools/rel_input.py` (vendor objects), `toolchain/tools/ngpc.lcf` |
+| Library | `toolchain/lib/` : `ngpcraft.t9lib` (linked by `ngpcraft build`), `ngpcraft.lib` (same library for the vendor tools), sources, headers, see its README |
 | Release build | `build_release.py`, `.github/workflows/release.yml` |
 | Tests | `tests/` |
 

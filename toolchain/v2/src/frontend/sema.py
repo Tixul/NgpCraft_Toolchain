@@ -188,6 +188,7 @@ class Sema:
 
     def _visit_var_decl(self, vd: VarDecl, is_global: bool) -> None:
         vd.type = self._resolve_type(vd.type)
+        self._lier_tags_du_type(vd.type)
         self._register_tag_if_complete(vd.type)
         kind = SymbolKind.OBJECT if is_global else SymbolKind.BLOCK_AUTO
         try:
@@ -252,6 +253,18 @@ class Sema:
             for inc in reg.pop(("?",) + cle, []):
                 if inc.fields is None:
                     inc.fields = t.fields
+
+    def _lier_tags_du_type(self, t: Type) -> None:
+        if os.environ.get("V2_NO_TAG_DANS_EXPR"):
+            return
+        for _ in range(8):
+            if isinstance(t, (StructType, UnionType)):
+                self._lier_tag_anticipe(t)
+                return
+            if isinstance(t, ArrayType):
+                t = t.element
+            else:
+                return
 
     def _register_tag_if_complete(self, t: Type) -> None:
         self._lier_tag_anticipe(t)
@@ -351,6 +364,7 @@ class Sema:
             return t
         if isinstance(t, ArrayType):
             t.element = self._resolve_type(t.element)
+            self._lier_tags_du_type(t.element)
             if t.size is not None and not isinstance(t.size, IntLiteral):
                 v = self._const_eval(t.size)
                 if v is not None:
@@ -364,8 +378,16 @@ class Sema:
             return t
         if isinstance(t, (StructType, UnionType)):
             if t.fields:
-                for f in t.fields:
-                    f.type = self._resolve_type(f.type)
+                _en_cours = self.__dict__.setdefault("_champs_en_cours", set())
+                if id(t.fields) in _en_cours:
+                    return t
+                _en_cours.add(id(t.fields))
+                try:
+                    for f in t.fields:
+                        f.type = self._resolve_type(f.type)
+                        self._lier_tags_du_type(f.type)
+                finally:
+                    _en_cours.discard(id(t.fields))
             return t
         return t
 
@@ -485,10 +507,12 @@ class Sema:
             self._visit_expr(e.index)
         elif isinstance(e, Cast):
             e.target_type = self._resolve_type(e.target_type)
+            self._lier_tags_du_type(e.target_type)
             self._visit_expr(e.operand)
         elif isinstance(e, Sizeof):
             if isinstance(e.arg, Type):
                 e.arg = self._resolve_type(e.arg)
+                self._lier_tags_du_type(e.arg)
             elif isinstance(e.arg, Expr):
                 self._visit_expr(e.arg)
         else:

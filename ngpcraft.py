@@ -22,16 +22,24 @@ if getattr(sys, "frozen", False):
     V2 = os.path.join(_BASE, "v2")
     TOOLS = os.path.join(_BASE, "tools")
     TEMPLATES = os.path.join(_BASE, "templates")
+    LIB = os.path.join(_BASE, "lib", "ngpcraft.t9lib")
+    LIB_INCLUDE = os.path.join(_BASE, "lib", "include")
 elif os.path.isdir(os.path.join(os.path.dirname(os.path.abspath(__file__)), "toolchain")):
     _BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "toolchain")
     V2 = os.path.join(_BASE, "v2")
     TOOLS = os.path.join(_BASE, "tools")
     TEMPLATES = os.path.join(_BASE, "templates")
+    LIB = os.path.join(_BASE, "lib", "ngpcraft.t9lib")
+    LIB_INCLUDE = os.path.join(_BASE, "lib", "include")
 else:
     _TC = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     V2 = os.path.join(_TC, "NgpCraft_Toolchain_v2")
     TOOLS = os.path.join(_TC, "tools")
     TEMPLATES = os.path.join(_TC, "publication", "templates")
+    LIB = os.path.join(_TC, "ngpcraft_lib", "dist", "ngpcraft.t9lib")
+    LIB_INCLUDE = os.path.join(_TC, "ngpcraft_lib", "include")
+
+_PROPRIETARY_LIBS = {"system.lib", "c900ml.lib", "c900pic.lib"}
 
 for _p in (TOOLS, os.path.join(V2, "scripts"), os.path.join(V2, "src", "asm900"),
            os.path.join(V2, "src"), V2):
@@ -47,6 +55,10 @@ def _usage(code=0):
           "  -j, --jobs N        parallel compile processes (default: up to 4)\n"
           "  -g, --debug         also write <ROM>.ngdbg (C source lines, for the debugger);\n"
           "                      the ROM itself is byte-identical with or without it\n"
+          "  --lib CHOICE        library linked last: ngpcraft (NgpCraft's free library,\n"
+          "                      default), official (the original kit's c900ml.lib/system.lib\n"
+          "                      from the project, its makefile or THOME/LIB) or none;\n"
+          "                      also settable with the NGPCRAFT_LIB environment variable\n"
           "  VAR=value           makefile variable override (e.g. SYSTEM_LIB=C:/libs/system.lib)\n"
           "  --version           print the version")
     sys.exit(code)
@@ -87,6 +99,7 @@ def build(argv):
     jobs = None
     debug = False
     overrides = []
+    lib_choice = os.environ.get("NGPCRAFT_LIB") or "ngpcraft"
     it = iter(argv)
     for a in it:
         if a in ("-o", "--output"):
@@ -97,6 +110,8 @@ def build(argv):
             size = _parse_size(next(it, ""))
         elif a in ("-j", "--jobs"):
             jobs = int(next(it, "0"))
+        elif a == "--lib":
+            lib_choice = next(it, "")
         elif a in ("-h", "--help"):
             _usage(0)
         elif "=" in a and not a.startswith("-"):
@@ -108,6 +123,10 @@ def build(argv):
             _usage(2)
     if proj is None:
         _usage(2)
+    lib_choice = {"officielle": "official", "aucune": "none"}.get(lib_choice.lower(), lib_choice.lower())
+    if lib_choice not in ("ngpcraft", "official", "none"):
+        print(f"ngpcraft: --lib {lib_choice}: expected ngpcraft, official or none")
+        return 2
     proj = os.path.abspath(proj)
     if not os.path.isdir(proj):
         print(f"ngpcraft: no such folder: {proj}")
@@ -142,6 +161,9 @@ def build(argv):
             seen.add(m)
             pairs.append((m, t))
     mods, tasks = [p[0] for p in pairs], [p[1] for p in pairs]
+    if os.path.isdir(LIB_INCLUDE) and lib_choice == "ngpcraft":
+        tasks = [(t[0], tuple(t[1]) + (LIB_INCLUDE,)) + tuple(t[2:]) if t[0].lower().endswith(".c")
+                 else t for t in tasks]
     os.chdir(proj)
     tasks = [(os.path.relpath(t[0], proj).replace("\\", "/")
               if os.path.isabs(t[0]) and os.path.normcase(t[0]).startswith(os.path.normcase(proj))
@@ -173,11 +195,32 @@ def build(argv):
     for lib in libs_par_gmake(proj, overrides):
         lib = os.path.normpath(lib if os.path.isabs(lib) else os.path.join(proj, lib))
         if not os.path.exists(lib):
+            if os.path.basename(lib).lower() in _PROPRIETARY_LIBS and lib_choice != "official" \
+                    and os.path.exists(LIB):
+                print(f"  {os.path.basename(lib)}: not needed, NgpCraft's free library replaces it")
+                continue
             print(f"ngpcraft: library from the makefile not found: {lib}\n"
                   f"          (override it, e.g.: ngpcraft build <project> SYSTEM_LIB=C:/path/system.lib)")
             return 2
         if os.path.normcase(lib) not in {os.path.normcase(x) for x in libs}:
             libs.append(lib)
+    if lib_choice == "official":
+        noms = {os.path.basename(x).lower() for x in libs}
+        for home in (os.environ.get("THOME"), os.environ.get("NGPC_TOSHIBA_HOME")):
+            for nom in ("c900ml.lib", "system.lib"):
+                cand = os.path.join(home or "", "LIB", nom)
+                if home and nom not in noms and os.path.exists(cand):
+                    libs.append(cand)
+                    noms.add(nom)
+        if "c900ml.lib" not in noms:
+            print("ngpcraft: --lib official: c900ml.lib not found (put it in the project, name it in\n"
+                  "          the makefile, or set THOME / NGPC_TOSHIBA_HOME to the kit's folder)")
+            return 2
+    elif lib_choice == "none":
+        libs = [x for x in libs if os.path.basename(x).lower() not in _PROPRIETARY_LIBS]
+    elif os.path.exists(LIB):
+        libs.append(LIB)
+    print(f"  library: {lib_choice}" + (f" ({', '.join(os.path.basename(x) for x in libs)})" if libs else ""))
 
     out_bin = os.path.join(work, name + ".bin")
     out_map = os.path.join(work, name + ".map")

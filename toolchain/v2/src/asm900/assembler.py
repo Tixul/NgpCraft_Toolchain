@@ -319,6 +319,8 @@ def assemble(text: str, source: str = '?') -> dict:
         if m:
             lab = m.group(1)
             s = _sec()
+            if lab in sym_secs and not os.environ.get("V2_NO_ETIQUETTE_DOUBLE"):
+                raise AsmError(f"étiquette définie deux fois (Multi-defined symbol): {lab!r}")
             s.labels[lab] = len(s.items)
             sym_secs[lab] = s.name
             line = m.group(2).strip()

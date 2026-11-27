@@ -694,6 +694,13 @@ class TacWriter:
             if sz % 2 != 0:
                 sz += 1
             return sz
+        if isinstance(t, (StructType, UnionType)) and not t.fields and t.tag \
+                and getattr(self, "symtab", None) is not None \
+                and not _os.environ.get("V2_NO_TAG_DANS_EXPR"):
+            _s = self.symtab.lookup_tag(t.tag)
+            _d = getattr(_s, "type", None)
+            if isinstance(_d, type(t)) and _d.fields:
+                return self.sizeof_type(_d)
         if isinstance(t, StructType):
             if not t.fields:
                 return 0
