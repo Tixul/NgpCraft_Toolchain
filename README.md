@@ -198,6 +198,10 @@ The compiler contains many switches named `V2_NO_...` (environment variables). E
 one specific fix or optimisation. They exist to locate regressions and are not meant for normal
 use.
 
+## Changes
+
+What changed between versions: [CHANGELOG.md](CHANGELOG.md).
+
 ## License
 
 MIT, see `LICENSE`.
