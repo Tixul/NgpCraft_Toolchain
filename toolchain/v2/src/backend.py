@@ -369,6 +369,11 @@ def emit_module(mod: Module, module_name: str | None = None) -> str:
                     if _global_sclass.get(ename) == 6 \
                             and ename not in defined_labels:
                         add_extern(ename)
+        for sc in fn.static_consts:
+            for v in sc.init_values:
+                if isinstance(v, str) and _global_sclass.get(v) == 6 \
+                        and v not in defined_labels:
+                    add_extern(v)
         if _label_sclass(fn.label_line) != 5:
             lines.append(f"{TAB}public _{fn.name}")
         lines.append(f"_{fn.name}:")

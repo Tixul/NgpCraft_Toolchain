@@ -293,7 +293,7 @@ class _CSE:
             neuf.append(it)
         self.fn.body = neuf
 
-    def appliquer_local(self, garde: set):
+    def appliquer_local(self, garde: set, cand_tous: set = frozenset()):
         corps = self.fn.body
         idx_def = {}
         for i, it in enumerate(corps):
@@ -333,6 +333,53 @@ class _CSE:
             return any(contient_mul(o.raw, prof + 1) for o in (q.a1, q.a2)
                        if o is not None and o.kind == OperandKind.TEMP
                        and o.raw != t)
+
+        def index_2d(t, prof=0, n=None):
+            if n is None:
+                n = [0, None]
+            i = idx_def.get(t)
+            if i is None or prof > 8:
+                return False
+            q = corps[i]
+            if not isinstance(q, Quad):
+                return False
+            if q.op in ("*", "<<"):
+                n[0] += 1
+                k = q.a2.index if q.a2 is not None and q.a2.kind in _IMM else None
+                if k is not None:
+                    e = (1 << k) if q.op == "<<" else k
+                    n[1] = e if n[1] is None else min(n[1], e)
+            for o in (q.a1, q.a2):
+                if o is not None and o.kind == OperandKind.TEMP and o.raw != t:
+                    index_2d(o.raw, prof + 1, n)
+            return n[0] >= 2 and (n[1] is None or n[1] <= 2)
+
+        _i2d = not _genv("V2_NO_CSE_INDEX_2D")
+
+        def cout_chaine(t, prof=0, vus=None):
+            if vus is None:
+                vus = set()
+            i = idx_def.get(t)
+            if i is None or prof > 8 or t in vus:
+                return 0
+            vus.add(t)
+            q = corps[i]
+            if not isinstance(q, Quad):
+                return 0
+            n = 0 if q.op in ("=", "ADDR") else 1
+            for o in (q.a1, q.a2):
+                if o is not None and o.kind == OperandKind.TEMP and o.raw != t:
+                    n += cout_chaine(o.raw, prof + 1, vus)
+            return n
+
+        def index_cher(t):
+            i = idx_def.get(t)
+            q = corps[i] if i is not None else None
+            if not (isinstance(q, Quad) and q.op in ("&", "+", "-", "|", "^", ">>")):
+                return False
+            return cout_chaine(t) >= 3
+
+        _icher = not _genv("V2_NO_CSE_INDEX_CHER") and _genv("V2_CSE_INDEX_CHER", "1") != "0"
 
         def absorbee(t, prof=0):
             for q in corps:
@@ -407,8 +454,8 @@ class _CSE:
                     and contient_mul(r):
                 pass
             elif not (len(ops) == 2 and any(addr_direct(o) for o in ops)
-                      and any(contient_mul(o.raw) for o in ops
-                              if not addr_direct(o))):
+                      and any(contient_mul(o.raw) or (_i2d and index_2d(o.raw))
+                              for o in ops if not addr_direct(o))):
                 return False
             for it in _lu_valeur.get(r, ()):
                 if not (isinstance(it, Quad) and it.op == "+"
@@ -456,12 +503,23 @@ class _CSE:
                 return _n_max < 0 or _vues.index(r) < _n_max
             if _prod and produit_d_index(r):
                 return True
+            if _icher and index_cher(r) and not issue_d_addr(r) \
+                    and not absorbee(r) and not deplacement(r):
+                return True
             return not issue_d_addr(r) and contient_mul(r) \
                 and not absorbee(r) and not deplacement(r)
         for _i in sorted(garde):
             groupe_ok(self.racine(self.cand[_i]))
         _vues.sort(key=lambda r: idx_def.get(r, 0))
         garde = {i for i in garde if groupe_ok(self.racine(self.cand[i]))}
+        if _icher:
+            for _i in cand_tous:
+                if _i in garde:
+                    continue
+                _q = corps[_i]
+                _r = self.racine(self.cand[_i])
+                if isinstance(_q, Quad) and _q.op in ("&", "+", "-", "|", "^", ">>")                         and index_cher(_r) and not issue_d_addr(_r)                         and not absorbee(_r) and not deplacement(_r)                         and not absorbee(_q.re.raw) and not deplacement(_q.re.raw):
+                    garde.add(_i)
         if _adr and _genv("V2_CSE_ADRESSE_TRACE"):
             print(f"[cse_adresse] {self.fn.name} : {len(_vues)} racines",
                   [(r, idx_def.get(r)) for r in _vues])
@@ -557,9 +615,9 @@ def cse_fonction(fn, local: bool = False):
     if getattr(c, "abandon", False):
         return copy.copy(fn)
     garde = c.retenus()
-    if garde:
+    if garde or (local and c.cand):
         if local:
-            if not c.appliquer_local(garde):
+            if not c.appliquer_local(garde, set(c.cand)):
                 f2.body = list(fn.body)
         else:
             c.appliquer(garde)

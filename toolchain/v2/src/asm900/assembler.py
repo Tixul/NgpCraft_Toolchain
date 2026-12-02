@@ -194,9 +194,9 @@ def assemble(text: str, source: str = '?') -> dict:
             s_ = _plier_symboles(s_)
         if not equs:
             return s_
-        return _plier_deplacements(
+        return _plier_expressions(_plier_deplacements(
             re.sub(r'\b(' + '|'.join(map(re.escape, equs)) + r')\b',
-                   lambda m: str(equs[m.group(1)]), s_))
+                   lambda m: str(equs[m.group(1)]), s_)))
 
     _NUM = r'(?:0x[0-9a-fA-F]+|[0-9][0-9a-fA-F]*[hH]|\d+)'
     _SUITE = re.compile(r'\(([A-Za-z]{1,4})((?:\s*[+-]\s*' + _NUM + r'){2,})\s*\)')
@@ -226,9 +226,29 @@ def assemble(text: str, source: str = '?') -> dict:
             for signe, tok in re.findall(r'([+-])\s*(' + _NUM + r')', m.group(2)):
                 total += _val(tok) if signe == '+' else -_val(tok)
             return f"{m.group(1)}{'+' if total >= 0 else '-'}{abs(total)}"
-        return _SUITE_SYM.sub(un, s_)
+        return _plier_expressions(_SUITE_SYM.sub(un, s_))
 
-    locaux = set(re.findall(r'^([A-Za-z_.$][\w.$]*|L\d+):',
+    _EXPR = re.compile(r'(?<![\w.$)+\-])((?:\(\s*)*' + _NUM + r'(?:\s*\)*\s*(?:<<|>>|[-+*/&|])\s*(?:\(\s*)*'
+                       + _NUM + r')+(?:\s*\))*)(?![\w.$(])')
+
+    def _plier_expressions(s_: str) -> str:
+        if os.environ.get("V2_NO_ASM_EXPR_CONST"):
+            return s_
+
+        def un(m):
+            e = m.group(1)
+            if e.count('(') != e.count(')'):
+                return e
+            py = re.sub(_NUM, lambda t: str(_val(t.group(0))), e).replace('/', '//')
+            try:
+                v = eval(py, {"__builtins__": {}}, {})
+            except Exception:
+                return e
+            return str(v) if isinstance(v, int) else e
+        return _EXPR.sub(un, s_)
+
+    locaux = set(re.findall(r'^([A-Za-z_.$][\w.$]*|L\d+):' if os.environ.get("V2_NO_ASM_LABEL_INDENTE")
+                            else r'^[ \t]*([A-Za-z_.$][\w.$]*|L\d+):',
                             text.replace(chr(13), ''), re.M))
 
     def _sec():
@@ -264,6 +284,25 @@ def assemble(text: str, source: str = '?') -> dict:
                 return s_[:i]
         return s_
 
+    if not os.environ.get("V2_NO_EQU_AVANT"):
+        _defs = []
+        for _raw in text.replace('\r', '').split('\n'):
+            _m = equ_re.match(_sans_commentaire(_raw).strip())
+            if _m and _m.group(1).lower() not in ('public', 'extern'):
+                _defs.append((_m.group(1), _m.group(2).strip()))
+        _reste = list(_defs)
+        while _reste:
+            _avance = False
+            for _nom, _expr in list(_reste):
+                try:
+                    equs[_nom] = _const(_subst(_expr))
+                except Exception:
+                    continue
+                _reste.remove((_nom, _expr))
+                _avance = True
+            if not _avance:
+                break
+
     fichier_c = None
     for raw in text.replace('\r', '').split('\n'):
         _r = raw.strip()
@@ -288,6 +327,19 @@ def assemble(text: str, source: str = '?') -> dict:
             equs[m.group(1)] = _const(_subst(m.group(2).strip()))
             continue
         line = _subst(line)
+        _mj = re.match(r'(\s*)jp(\s+)(z|nz|c|nc|eq|ne|lt|ge|le|gt|ult|uge|ule|ugt|ov|nov|mi|pl|pe|po|t|f)\s*,(.*)$',
+                       line, re.I)
+        if _mj and not os.environ.get("V2_NO_MNEMO_JP_CC"):
+            line = f"{_mj.group(1)}j{_mj.group(2)}{_mj.group(3)},{_mj.group(4)}"
+        _ml = re.match(r'(\s*)ld([lwb])(\s+)(.*)$', line, re.I)
+        _regs = {"l": r'\bx(?:wa|bc|de|hl|ix|iy|iz|sp)\b',
+                 "w": r'\b(?:wa|bc|de|hl|ix|iy|iz|sp)\b',
+                 "b": r'(?<![\w(+])(?:a|w|b|c|d|e|h|l)\b(?!\s*[+)])'}
+        if _ml and not os.environ.get("V2_NO_MNEMO_LDL"):
+            _ops = _ml.group(4)
+            _parts = [p.strip() for p in _ops.split(",", 1)]
+            if any(re.fullmatch(_regs[_ml.group(2).lower()], p, re.I) for p in _parts):
+                line = f"{_ml.group(1)}ld{_ml.group(3)}{_ops}"
 
         m = re.match(r'(\S+)\s+section\s+(\w+)', line, re.I)
         if m:

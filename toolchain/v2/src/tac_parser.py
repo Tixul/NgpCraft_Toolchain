@@ -185,6 +185,7 @@ class StaticConst:
     str_nul: bool = True
     is_const: bool = True
     pieces: list = field(default_factory=list)
+    init_illisible: str | None = None
 
 @dataclass
 class Function:
@@ -393,6 +394,11 @@ def parse_tac(text: str) -> Module:
                     sclass=int(fields[3]),
                     is_const=(seg == 3),
                 ))
+                cur_fn.donnees_globales = False
+                continue
+            if not head and cur_fn is not None and getattr(cur_fn, "donnees_globales", False) \
+                    and len(fields) >= 2 and fields[1][:1] in ("c", "s", "l", "r", "Z", "S") \
+                    and not os.environ.get("V2_NO_INIT_LOCAL_SYMBOLE"):
                 continue
             if not head and len(fields) >= 2 and cur_fn is not None                     and cur_fn.static_consts                     and len(fields[1]) >= 2 and fields[1][0] in "ZS"                     and fields[1][1] == '"':
                 raw = ",".join(fields[1:])
@@ -413,21 +419,34 @@ def parse_tac(text: str) -> Module:
                     and fields[1][:1] in ("c", "s", "l") \
                     and cur_fn is not None and cur_fn.static_consts:
                 try:
-                    first_val = int(fields[1][1:])
+                    def _val(t):
+                        try:
+                            return int(t)
+                        except ValueError:
+                            if fields[1][0] == "l" \
+                                    and ((t[:1] == "_" and t.isidentifier())
+                                         or (t[:1] == "S" and t[1:].isdigit())) \
+                                    and not os.environ.get("V2_NO_INIT_LOCAL_SYMBOLE"):
+                                return t
+                            raise
+                    first_val = _val(fields[1][1:])
                     vals = [first_val]
                     for f in fields[2:]:
-                        vals.append(int(f))
+                        vals.append(_val(f))
                     sc = cur_fn.static_consts[-1]
                     sc.init_values.extend(vals)
                     sc.elem_bytes = {"c": 1, "s": 2, "l": 4}[fields[1][0]]
                     sc.pieces.append((fields[1][0], vals))
                 except ValueError:
-                    pass
+                    if not os.environ.get("V2_NO_INIT_LOCAL_SYMBOLE"):
+                        cur_fn.static_consts[-1].init_illisible = line
                 continue
             if head.startswith("@"):
                 if cur_fn is not None and cur_fn.label_line is None:
                     cur_fn.label_line = line
                 else:
+                    if cur_fn is not None:
+                        cur_fn.donnees_globales = True
                     mod.globals.append(GlobalDecl(
                         name=head[1:],
                         type_=int(fields[2]) if len(fields) > 2 and fields[2].isdigit() else -1,

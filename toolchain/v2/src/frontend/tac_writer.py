@@ -742,6 +742,12 @@ class TacWriter:
             if name in self._emitted_extern_globals:
                 return
             self._emitted_extern_globals.add(name)
+        elif sclass in (4, 5) and not _os.environ.get("V2_NO_DEDUP_PROVISOIRE"):
+            if not hasattr(self, "_emitted_def_globals"):
+                self._emitted_def_globals = set()
+            if seg == 2 and name in self._emitted_def_globals:
+                return
+            self._emitted_def_globals.add(name)
         self._buf.write(
             f'\t@_{name},"{name}",{type_id},{sclass},{init},{align},{seg}\n'
         )

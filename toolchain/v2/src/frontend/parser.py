@@ -27,6 +27,10 @@ class ParseError(Exception):
         super().__init__(f"{line}:{col}: {msg}")
         self.line = line
         self.col = col
+        self._msg = msg
+
+    def __reduce__(self):
+        return (ParseError, (self._msg, self.line, self.col))
 
 _TS_VOID = 0x001
 _TS_CHAR = 0x002

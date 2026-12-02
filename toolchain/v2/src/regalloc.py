@@ -27,6 +27,20 @@ from liveness import (
 
 _VREGK = (OperandKind.TEMP, OperandKind.LOCAL)
 
+def _param_octet(fn: Function, v: str) -> bool:
+    temps = getattr(fn, "temps", {}) or {}
+    for it in getattr(fn, "body", ()):
+        if not (isinstance(it, Quad) and it.op == "=" and it.a2 is not None and it.a2.raw == v):
+            continue
+        for o in (it.a1, it.re):
+            if o is not None and o.kind == OperandKind.TEMP:
+                try:
+                    if type_size(temps.get(int(o.raw[1:]))) == 1:
+                        return True
+                except ValueError:
+                    pass
+    return False
+
 def _hoisted_read_params(fn: Function, fl: FunctionLiveness) -> set[str]:
     written: set[str] = set()
     counts: dict[str, int] = {}
@@ -51,9 +65,13 @@ def _hoisted_read_params(fn: Function, fl: FunctionLiveness) -> set[str]:
                 benefit.add(it.a2.raw)
             if isinstance(it, CallArg) and it.arg.kind == OperandKind.PARAM:
                 benefit.add(it.arg.raw)
+    _nl3 = _genv("V2_NO_PARAM_LU_3") or ""
+    _lu3 = not (_nl3 == "1" or fn.name in _nl3.split(","))
+    if _lu3 and fl.cfg.back_edges() and not _genv("V2_PARAM_LU_3_BOUCLES"):
+        _lu3 = False
     out = OrderedSet()
     for v, c in counts.items():
-        if v in written or v not in benefit:
+        if v in written or (v not in benefit and not (_lu3 and c >= 3)):
             continue
         idx = int(v[1:]) - 1
         if 0 <= idx < len(fn.params):
@@ -61,11 +79,16 @@ def _hoisted_read_params(fn: Function, fl: FunctionLiveness) -> set[str]:
                 p = fn.params[idx]
                 if type_size(p.type_) == 4:
                     continue
+                if v not in benefit and not _genv("V2_PARAM_LU_3_OCTET") \
+                        and (type_size(p.type_) == 1 or _param_octet(fn, v)):
+                    continue
             except Exception:
                 pass
         iv = fl.intervals.get(v)
         if c >= 2 and iv is not None and not iv.crosses_call:
             out.add(v)
+            if v not in benefit:
+                iv.start = 0
     return out
 
 def _returned_params(fn: Function) -> set[str]:
