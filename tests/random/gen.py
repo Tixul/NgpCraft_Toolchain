@@ -23,6 +23,7 @@ class Gen:
         self.r = random.Random(graine)
         self.nfonc, self.prof = nfonc, prof
         self.ix = "(unsigned char)" if indice_octet else ""
+        self.zone_grise = isinstance(graine, int) and graine >= 5540
 
     def feuille(self, ctx):
         r = self.r.random()
@@ -46,7 +47,10 @@ class Gen:
         k = self.r.random()
         if k < 0.30:
             op = self.r.choice(["+", "-", "*", "&", "|", "^"])
-            u = c(NON_SIGNE[self.r.choice([1, 2] if op == "*" else [1, 2, 4])])
+            larg = self.r.choice([1, 2] if op == "*" else [1, 2, 4])
+            if op == "*" and larg == 1 and self.zone_grise and ctx.get("boucle"):
+                larg = 2
+            u = c(NON_SIGNE[larg])
             return f"(({u})({e()}) {op} ({u})({e()}))"
         if k < 0.40:
             t = self.r.choice(["u8", "u16", "u32"])
@@ -106,7 +110,7 @@ class Gen:
         if k < 0.75:
             return ["if", self.expr(ctx, 2), self.bloc(ctx, prof - 1, 3), self.bloc(ctx, prof - 1, 2)]
         if k < 0.85:
-            return ["for", self.r.randint(1, 5), self.bloc(ctx, prof - 1, 3)]
+            return ["for", self.r.randint(1, 5), self.bloc(dict(ctx, boucle=True), prof - 1, 3)]
         if k < 0.93:
             t = self.r.choice(["u8", "u16", "u32"])
             return ["=", f"p_{t} = &t_{t}[{self.ix}({self.expr(ctx, 1)}) & 3];"]

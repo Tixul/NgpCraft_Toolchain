@@ -267,7 +267,29 @@ def tac_to_asm(tac_text: str, module_name: str) -> str:
         out.append("\textern large " + ",".join(ext[k:k + 8]))
 
     out.append("\tend")
+    out = _globales_abs16(out, [d[0] for d in _bss_tous if _sec_of.get(d[0], "f_area") == "f_area"])
     return "\n".join(out) + "\n"
+
+_OPERANDE_SYM = re.compile(r"\((_\w+|S\d+)(\s*[+-]\s*(?:0x[0-9a-fA-F]+|\d+))?\)")
+
+def _globales_abs16(out, ram):
+    if not ram or os.environ.get("V2_GLOBALES_ABS16", "") == "0" or os.environ.get("V2_NO_GLOBALES_ABS16"):
+        return out
+    ram = set(ram)
+
+    def sub(m):
+        if m.group(1) not in ram:
+            return m.group(0)
+        return "(" + m.group(1) + (m.group(2) or "") + ":16)"
+    res = []
+    for l in out:
+        mn = l.split(None, 1)[0].lower() if l.strip() else ""
+        if l.startswith("\t") and "(" in l and not mn.startswith("$") \
+                and mn not in ("db", "dw", "dl", "dsb", "dsw", "dsl", "dd", "dp", "public", "extern"):
+            code, sep, com = l.partition(";")
+            l = _OPERANDE_SYM.sub(sub, code) + sep + com
+        res.append(l)
+    return res
 
 def _translate_init(s: str) -> str:
     if s.startswith(',Z"') or re.match(r',Z\d', s):

@@ -139,12 +139,40 @@ def _canon(op: str) -> str:
     return _REG_CANON_RE.sub(lambda m: m.group(1).upper(), op)
 
 def encode_line(text: str) -> Encoded:
-    e = _encode_line_brut(text)
+    e = _encode_abs16_symbole(text)
+    if e is None:
+        e = _encode_line_brut(text)
     for r in e.relocs:
         if isinstance(r.sym, str) and (r.sym.upper() in R8I or r.sym.upper() in R16I
                                        or r.sym.upper() in R32I):
             raise Unsupported(f"registre pris pour un symbole : {text.strip()!r}")
     return e
+
+_ABS16_SYM = re.compile(r'\((\s*(?:_\w+|L\d+|S\d+)\s*(?:[+-]\s*\w+)?\s*):\s*16\s*\)')
+
+def _encode_abs16_symbole(text: str):
+    m = _ABS16_SYM.search(text)
+    if m is None:
+        return None
+    e = _encode_line_brut(text[:m.start()] + "(" + m.group(1).strip() + ")" + text[m.end():])
+    cand = [r for r in e.relocs if r.kind == 'abs24f' and r.size == 3]
+    if len(cand) != 1:
+        raise Unsupported(f"(sym:16) : forme non réductible {text.strip()!r}")
+    r = cand[0]
+    data = bytearray(e.data)
+    if r.off < 1 or data[r.off - 1] not in (0xC2, 0xD2, 0xE2, 0xF2):
+        raise Unsupported(f"(sym:16) : préfixe inattendu {text.strip()!r}")
+    data[r.off - 1] -= 1
+    del data[r.off + 2]
+    relocs = []
+    for x in e.relocs:
+        if x is r:
+            relocs.append(Reloc(r.off, 2, r.sym, 'abs16', r.addend))
+        elif x.off > r.off:
+            relocs.append(Reloc(x.off - 1, x.size, x.sym, x.kind, x.addend))
+        else:
+            relocs.append(x)
+    return Encoded(bytes(data), relocs)
 
 _BASES_TAILLE = frozenset((
     'ld', 'cp', 'add', 'adc', 'sub', 'sbc', 'and', 'or', 'xor', 'inc', 'dec',

@@ -929,7 +929,11 @@ class Parser:
             return StringLiteral(line=t.line, col=t.col, value=value)
         if t.id == TokenId.CHAR_LITERAL:
             self._advance()
-            return CharLiteral(line=t.line, col=t.col, value=t.value)
+            v = t.value
+            if 128 <= v <= 255 and not os.environ.get("V2_NO_CAR_SIGNE"):
+                return UnaryOp(line=t.line, col=t.col, op="-",
+                               operand=CharLiteral(line=t.line, col=t.col, value=256 - v))
+            return CharLiteral(line=t.line, col=t.col, value=v)
         if t.id == TokenId.IDENTIFIER:
             self._advance()
             return Identifier(line=t.line, col=t.col, name=t.value)
