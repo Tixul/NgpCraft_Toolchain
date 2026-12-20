@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). ((b<<1)%5) - (((a&a)-b)-a) -> rs16 : octet haut non nettoye (thc2=ANSI=0x0004, nous 0x0104). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

@@ -1,4 +1,3 @@
-/* Regression 238: many 32-bit locals, hot ones used in a nested pixel loop (mode-7 style) */
 #include "game.h"
 
 unsigned long fz_res[8];

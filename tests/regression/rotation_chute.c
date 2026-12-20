@@ -1,5 +1,3 @@
-/* Regression 253 g: loop rotation moved an empty fall-through block, the last block fell OFF the function
-   (pdroms4 playLevel shape: while + if/else-if chain with `continue`, final `showLevel(5)`) */
 #include "game.h"
 
 unsigned long fz_res[16];

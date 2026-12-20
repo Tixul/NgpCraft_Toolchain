@@ -1,5 +1,3 @@
-/* Structure array initialisation in a loop (local counters); px without a product.
-   initialisations de gen_tpl : produits u8 x constante dans des champs de structure */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

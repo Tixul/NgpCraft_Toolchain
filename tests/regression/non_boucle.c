@@ -1,4 +1,3 @@
-/* Negated leaves in logical loop conditions (while, for, do-while), with side effects and mixed && / ||. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

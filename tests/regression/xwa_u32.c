@@ -1,4 +1,3 @@
-/* les deux instructions discriminantes de la vague « style modèle », isolées */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

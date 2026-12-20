@@ -1,6 +1,3 @@
-/* Regression (packet 216 d): u8 * u8 product stored through a pointer / array / field into an
-   UNSIGNED 16-bit destination. thc2 keeps the whole 16-bit product of the 8x8 mul; we truncated
-   it to a byte (extz). Signed destination (short): thc2 truncates, kept as is. */
 #include "game.h"
 
 unsigned long fz_res[48];

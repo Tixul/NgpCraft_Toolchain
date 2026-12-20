@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). (x % 7) % 10 -> rs16 : div WA,0x7 ; ld A,W ; ld (_rs16),WA : W garde le reste -> 0x0303 (thc2=ANSI=0x0003). extz manquant. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

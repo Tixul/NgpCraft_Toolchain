@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). (s[] | 8) + (s[] - sb) -> r16 : calcul 8 bits dans A puis ld (_r16),WA sans exts, W jamais charge (thc2=ANSI=0xFF88, nous 0x0088). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

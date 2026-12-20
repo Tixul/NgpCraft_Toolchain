@@ -1,4 +1,3 @@
-/* Genere par scripts/fuzz/gen.py, ne pas editer. */
 #include "game.h"
 
 unsigned char g_u8[4];

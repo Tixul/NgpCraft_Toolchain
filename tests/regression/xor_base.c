@@ -1,8 +1,3 @@
-/* JUSTESSE (audit 01/12) - reduit automatique de v3_1_26 (outils/reduire_thor3.py). Fausse sous 252 ET sous 253.
-   (u8)(c ^ pal[i]) en argument, c u8 (c &= 7 en tete de tour, c = un(...) en fin), + ligne s = ... (necessaire).
-   asm 252 : lda XBC,_pal ; ld C,E ; xor C,(XBC+WA)  <- le RESULTAT du xor est mis dans C = octet bas de la base XBC.
-   Meme famille que p_expl (pdroms3, corrige par 253 V2_NO_BASE_SAUVE_TRAVERSANT) mais NON couverte : ici le
-   registre ecrase est la DESTINATION de l'operation elle-meme. thc2 exact (oracle_thor3.py). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

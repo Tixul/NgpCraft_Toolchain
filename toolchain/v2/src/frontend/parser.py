@@ -22,6 +22,10 @@ from .ast_nodes import (
 from .lexer import Lexer
 from .tokens import Token, TokenId
 
+def _genv_p(nom: str) -> bool:
+    import os as _os
+    return bool(_os.environ.get(nom))
+
 class ParseError(Exception):
     def __init__(self, msg: str, line: int, col: int) -> None:
         super().__init__(f"{line}:{col}: {msg}")
@@ -901,6 +905,11 @@ class Parser:
 
     def _parse_primary(self) -> Expr:
         t = self._peek()
+        if t.id in (TokenId.INT_LITERAL, TokenId.UINT_LITERAL) and isinstance(t.value, int) \
+                and t.value > 0xFFFF and not _genv_p("V2_NO_LITTERAL_LONG_IMPLICITE"):
+            self._advance()
+            sfx = "UL" if (t.id == TokenId.UINT_LITERAL or t.value > 0x7FFFFFFF) else "L"
+            return IntLiteral(line=t.line, col=t.col, value=t.value, suffix=sfx)
         if t.id == TokenId.INT_LITERAL:
             self._advance()
             return IntLiteral(line=t.line, col=t.col, value=t.value, suffix="",

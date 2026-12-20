@@ -1,7 +1,3 @@
-/* Packet 281 (F47): a 32-bit accumulator compounded with a value read through a pointer (`k += *p;`, p to u8,
-   s8 or u16): the byte case emitted `add XHL,WA` (refused by the assembler), a u16 source read four bytes,
-   and a u32 destination in memory (`Rg += *w;`) was updated on 16 bits only (carry and sign lost).
-   Expected: same as the vendor compiler. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,4 +1,3 @@
-/* Regression 244: 16-bit index term already in the low half of a chain X-reg, high half left dirty */
 #include "game.h"
 
 unsigned long fz_res[8];

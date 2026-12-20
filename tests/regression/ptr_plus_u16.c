@@ -1,4 +1,3 @@
-/* Byte pointer advanced by an unsigned 16-bit value (q += w, q += w + v) inside a loop: base kept, index unsigned. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

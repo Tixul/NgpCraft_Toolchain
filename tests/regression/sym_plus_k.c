@@ -1,4 +1,3 @@
-/* &tab[k] (constant) through a cast, then indexed by a variable: the base address is loaded as sym + k. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,8 +1,3 @@
-/* Correctness (packet 216 e): hardware 8x8 multiply of two WIDENED bytes is exact only when both
-   factors were extended the same way (both zero -> mul, both sign -> muls). thc2 picks the
-   instruction from the type of the operation, which is wrong for mixed or "cast-away" signs:
-   (short)u8 * (short)u8 with factors >= 128, (u16)s8 * (u16)s8 with negative factors, u8 * s8.
-   Expected values are computed outside (the official ROM is NOT the reference here). */
 #include "game.h"
 
 unsigned long fz_res[32];

@@ -1,4 +1,3 @@
-/* copie de structure o[n] = init[n] dans une boucle (init const) : forme minimale */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

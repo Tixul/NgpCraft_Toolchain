@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). (sb | b) & a -> rs16 : and L,A ; ld WA,HL ; exts WA : extension SIGNEE d'un resultat non signe (thc2=ANSI=0x00C8, nous 0xFFC8). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

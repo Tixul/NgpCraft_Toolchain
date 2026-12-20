@@ -1,6 +1,3 @@
-/* Packet 279: bit-fields laid out and accessed like thc1/thc2 (before 279 our frontend gave each bit-field a
-   whole byte or word). Signed fields, 16-bit containers right after a byte (not aligned), the BIOS date
-   struct (`LeapYear:4; Weekday:4`), sizeof, array of structs, access through a pointer, compound ops. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

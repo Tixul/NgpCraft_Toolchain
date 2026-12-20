@@ -864,6 +864,11 @@ def find_scaled_addr_chains(cfg) -> list[ScaledChain]:
 
     imm = (OperandKind.IMM_U, OperandKind.IMM_LU, OperandKind.IMM_RAW)
     chains: list[ScaledChain] = []
+    _lecteurs: dict = {}
+    for _bb in cfg.blocks:
+        for _it in _bb.items:
+            for _v in quad_use_def(_it)[0]:
+                _lecteurs.setdefault(_v, []).append(id(_it))
     for q in quads:
         if q.op != "+" or q.re is None or q.re.kind != OperandKind.TEMP:
             continue
@@ -923,10 +928,7 @@ def find_scaled_addr_chains(cfg) -> list[ScaledChain]:
                 break
             if not _genv("V2_NO_ECHELLE_LECTEUR_EXT"):
                 _inter = chain_temps - {q.re.raw}
-                if any(v in _inter
-                       for bb in cfg.blocks for it in bb.items
-                       if id(it) not in skip
-                       for v in quad_use_def(it)[0]):
+                if any(i not in skip for v in _inter for i in _lecteurs.get(v, ())):
                     break
             chains.append(ScaledChain(
                 base_add=q, skip=skip, idx_op=idx_op, size=size,
@@ -975,6 +977,28 @@ def _call_crossing_arg_params(fn: Function, fl: FunctionLiveness, mod) -> set:
 
 def _chevauche(a, b) -> bool:
     return not (a.end < b.start or b.end < a.start)
+
+def _poids_vregs(fl) -> "collections.Counter":
+    items = [it for bb in fl.cfg.blocks for it in bb.items]
+    pos_lab = {}
+    for p, it in enumerate(items):
+        if type(it).__name__ == "Label":
+            pos_lab[it.target] = p
+    prof = [0] * len(items)
+    for p, it in enumerate(items):
+        if isinstance(it, Branch) and pos_lab.get(it.target, p + 1) <= p:
+            for k in range(pos_lab[it.target], p + 1):
+                prof[k] += 1
+    poids = collections.Counter()
+    for p, it in enumerate(items):
+        try:
+            u, d = quad_use_def(it)
+        except Exception:
+            continue
+        w = 8 ** min(prof[p], 4)
+        for v in set(u) | set(d):
+            poids[v] += w
+    return poids
 
 def _iz_par_poids(fn, fl, group_iv, group_members, taille=None) -> set:
     items = [it for bb in fl.cfg.blocks for it in bb.items]
@@ -1367,6 +1391,9 @@ def allocate(fn: Function, fl: FunctionLiveness | None = None,
                 out.append(r)
         return out
 
+    _evincer = _genv("V2_EVINCER_POIDS") == "1" and not _genv("V2_NO_EVINCER_POIDS")
+    _poids = _poids_vregs(fl) if _evincer else None
+    _sans_eviction = set(promoted) | set(rematerializable) if _evincer else set()
     for iv in to_alloc:
         expire(iv.start)
         chosen = None
@@ -1375,6 +1402,32 @@ def allocate(fn: Function, fl: FunctionLiveness | None = None,
             if r in free:
                 chosen = r
                 break
+        if chosen is None and _evincer:
+            _members_cur = group_members.get(iv.vreg, [iv.vreg])
+            _w_cur = sum(_poids[m] for m in _members_cur)
+            _best = None
+            for a in active:
+                r_a = reg_of.get(a.vreg)
+                if r_a is None or r_a not in _prefs or a.end <= iv.end:
+                    continue
+                _ma = group_members.get(a.vreg, [a.vreg])
+                if any(m in call_results_4b or m in _sans_eviction for m in _ma):
+                    continue
+                _w_a = sum(_poids[m] for m in _ma)
+                if _w_a >= _w_cur:
+                    continue
+                cle = (_w_a, _prefs.index(r_a))
+                if _best is None or cle < _best[0]:
+                    _best = (cle, a, r_a, _ma)
+            if _best is not None:
+                _cle, a, r_a, _ma = _best
+                active.remove(a)
+                del reg_of[a.vreg]
+                for m in _ma:
+                    alloc.mapping.pop(m, None)
+                    alloc.spilled.add(m)
+                free.add(r_a)
+                chosen = r_a
         if chosen is None:
             for m in group_members.get(iv.vreg, [iv.vreg]):
                 alloc.spilled.add(m)
@@ -1387,6 +1440,9 @@ def allocate(fn: Function, fl: FunctionLiveness | None = None,
             alloc.mapping[m] = chosen
         if chosen in CALLEE_SAVED and chosen not in alloc.callee_saved_used:
             alloc.callee_saved_used.append(chosen)
+
+    if _evincer:
+        alloc.callee_saved_used = [r for r in alloc.callee_saved_used if r in set(alloc.mapping.values())]
 
     if _genv("V2_DETACHE_TEMP_PILE") == "1" and not _genv("V2_NO_DETACHE_TEMP_PILE"):
         _defs_const: dict = {}

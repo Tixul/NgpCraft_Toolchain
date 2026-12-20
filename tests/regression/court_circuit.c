@@ -1,4 +1,3 @@
-/* Mixed && / || in an if condition, with side effects (calls, n++) in every operand. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

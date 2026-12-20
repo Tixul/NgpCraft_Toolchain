@@ -1,4 +1,3 @@
-/* Regression 243: parameter read many times inside loops with index chains (image display routine) */
 #include "game.h"
 
 unsigned long fz_res[8];

@@ -1,4 +1,3 @@
-/* Regression 239: mode-7 style renderer (12 setup longs, hot aX/aY/acc, color u16) */
 #include "game.h"
 
 unsigned long fz_res[8];

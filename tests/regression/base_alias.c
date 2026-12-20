@@ -1,4 +1,3 @@
-/* Regression 253: indexed base relocated with its +0 alias (const array of structs, two fields of the same element) */
 #include "game.h"
 
 unsigned long fz_res[16];

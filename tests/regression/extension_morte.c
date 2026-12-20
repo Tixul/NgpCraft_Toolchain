@@ -1,4 +1,3 @@
-/* Byte values extended to 16 bits (calls, sums, stores, returns, signed and unsigned), checked against the vendor build. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased — 2026-11-30
+## Unreleased — 2026-12-19
 
 Compiler and assembler fixes, and one speed improvement. The linker and the library are unchanged.
 Every fix below comes with a small test program in `tests/regression/`; each one has its own
@@ -274,7 +274,82 @@ Registers and stack
 - A function whose last block jumped to a shared exit could lose that jump and run into the next function.
 - A product with a 32-bit constant on the left (`0x12345678L * s`) used only the low 16 bits of the constant.
 
+- An index of 4 bytes (`t[((u32)x >> 16) + k]`) was cut to 16 bits.
+- `(u8 *)(p + y)` with `p` a pointer to a wider type (and `(u8 *)((u16 *)0xA000 + y)`) added `y` without
+  multiplying it by the size of the element: the address was half (or a quarter) of the right one.
+- `(unsigned char)(i + 64u)` used as an array index (`t[(u8)((u16)phase + 64u)]`) was not reduced to a byte when
+  the sum was computed in the address register: the index could reach 319 and read outside the table. Same for
+  any 16-bit value copied into a byte that feeds an address (`V2_NO_RETRECIT_16_VERS_8`).
+- An integer constant greater than 0xFFFF written without `L` (`70000`, `65536u`) is now a `long` /
+  `unsigned long`, like the vendor compiler. It was kept as a 16-bit `int`: `pad * 65536u` was 0, and a flash
+  address such as `0x3FA000` built that way became `0xFFFFA000` (a save never found).
+- `s8v op 5u` (a `signed char` with a `u`-suffixed constant that fits in a byte) is computed as an
+  `unsigned char`, like the vendor compiler.
+- The literal `-128` is an `int` in an expression (`-128 - j * 32`), like the vendor compiler; it was kept as a
+  byte. Literals from -1 to -127 stay bytes.
+- `c ? a[i] : b[i]` where `a` and `b` are arrays of pointers was given the type of the function's return value:
+  a pointer to ROM could be cut to one byte.
+- A pointer returned by a function and used in a cast expression (`(const u16 *)f(0) + t`) was copied on 16 bits.
+- A function with a stack frame or saved registers that returns early from a condition whose two outcomes are
+  both "return" (`if (x) return; else return;` after inlining) returned without restoring the stack (crash).
+- `while (p->next) p = p->next;` could read the old `p` again (the register still believed to hold it was
+  stale): the loop never advanced.
+- `b = &pool->items[idx];` right after a function call wrote the following `b->field = …` into `pool` itself.
+- `p->a[p->w]` (an element of a narrow array indexed by a field of the same structure, widened to 32 bits)
+  overwrote the base address before the second read.
+- `(u32)a << 8 | b` with `b` a byte local kept on the stack read 3 bytes after `b`; `r += v16` with a 32-bit
+  `r` on the stack read 4 bytes of a 2-byte slot.
+- `lo | (u16)hi << 8` with `lo` held in a 16-bit register kept a stale high byte.
+- `lo = s[k * 2]; hi = s[k * 2 + 1];` in a loop: the pointer `s` was destroyed by the extension of the index.
+- `t[e->obj >> 3]`: the shifted byte was widened from a register that had never been written.
+- About fifteen other cases where a register still in use (an address being built, the result of a
+  conditional, a comparison operand, a value returned by a call that has to survive the next call) was
+  overwritten by the code of the next operation. They were found by comparing programs against the vendor
+  compiler, most of them with random test programs.
+- A chain of `if` blocks whose last block was empty could fall into the code of the next branch.
+- The variables in RAM (`.bss`) are placed in the order of their first appearance in the file, like the
+  vendor compiler: a program linked with the same map gets the same RAM addresses.
+
+- A comparison with a byte computed from constants that overflows the byte (`x < (u8)((u8)0 - (u8)2)`)
+  now uses the unoverflowed value, as the vendor compiler does (`(s8)0 < …` is false, `sv < …` compares
+  `sv` with -2) (`V2_NO_CMP_OCTET_CALCULE_NON_TRONQUE`).
+- A 32-bit shift by a constant whose result is kept on the stack, in a function where every register is in
+  use, overwrote the register holding another live value (`(h << 5) ^ (h >> 27)` gave `0`). The register is
+  now saved around the shift (`V2_NO_DECALAGE_U32_ABRI_CASE`). This mostly affected very large functions.
+- A 32-bit copy in a branch of `? :` used a register that still held the address of the assignment
+  (`t[i] = c ? a : t2[j]` stored at the wrong address) (`V2_NO_U32X_CHAINE_TENUE`).
+- About twenty other cases, found with random test programs, where a register still in use (an address
+  kept for a later store, a 32-bit operand, the base of a division moved to the stack) was overwritten or
+  read before it was written.
+- A byte compared with a `short` constant that is not a byte constant and lies outside the byte's range
+  (`(short)0xffffffffUL > (u8)x`) is compared as an `int`, like the vendor compiler
+  (`V2_NO_CMP_INT_HORS_DOMAINE_OCTET`).
+- In `a OP b` where both sides call functions, a `? :` with calls in a branch is weighed by its heaviest
+  branch, as the vendor compiler does, to decide which side is evaluated first: the calls now run in the
+  same order (`V2_NO_POIDS_BRAS_APPEL_MAX`).
+- `(u8)f() != (s8)g()` (a byte comparison or `+ & | ^ *` of an unsigned and a signed byte, both with calls):
+  the calls now run in the vendor compiler's order (`g` first) (`V2_NO_MIXTE_ORDRE_ORIGINE`).
+- A 32-bit local promoted to `XIX`/`XIY`/`XIZ` while another short-lived value used the low half of the same
+  register was overwritten (`V2_NO_PROMO_HORS_INDEX_HABITE`).
+- `p + i` (16-bit index) with the base already in `XWA` widened the index in `WA` and lost the base
+  (`ld XWA,_tbl ; ld WA,IX ; exts XWA ; add XWA,XWA`) (`V2_NO_PTR_ADD_INDEX_BASE_XWA`).
+- `(u8)(3 || g) * (u8)(a * b)` (a constant `||` or `&&` before a computed byte value) now gives the vendor
+  compiler's result (`V2_NO_CONST_LOGIQUE_COMMUTE`).
+- `(u32)t[k] - g32` with the result allocated to a 32-bit register subtracted the register from itself (always
+  0) (`V2_NO_ALU_DEREF_32_EVITE_X`).
+- A table address loaded into the register of a parameter that is still read later in the function
+  (`if (c) t[i] = u[j]; … = a2;`) destroyed the parameter (`V2_NO_ADDR_PARAM_PROMU`).
+- A byte division feeding an address, in a function where every register is in use, put the divisor in the
+  register holding a pointer read just after (`*p % (t[k] / (b | 1) | 1)`); it now uses `IX`/`IY`/`IZ`
+  (`V2_NO_DIVISEUR_SCRATCH_CHAINE`).
+- Seven other cases, found with random test programs, where a register still in use (an address kept for a
+  later store, a 32-bit value, a stack slot reused too early) was overwritten (`V2_NO_ABRI_DEST_DEMENAGE`,
+  `V2_NO_ALU_IMM_X_RECOPIE_ABRI`, `V2_NO_U32X_CASE_LIBRE_IXY`, `V2_NO_U32X_CASE_ABRI_PILE`,
+  `V2_NO_ACC_U32_ECHANGE_COMMUTATIF`, `V2_NO_MUL_ELARGI_CASE_REDONNEE`).
+
 ### Programs that were refused and now build
+- An editor project template of the companion game editor (`scene_actors.c`) was refused with
+  `add WA,XWA` since the previous update; it builds again (`V2_NO_COMPOSE_GLOBALE_SRC_CHAINE`).
 - `u32 k; k += *p;` with `p` pointing to a byte or a 16-bit value (refused by the assembler).
 - The difference of two 32-bit fields of a local structure (`s.c - s.a`).
 - 32-bit helper calls, shifts and address computations in functions where every 32-bit register is
@@ -303,6 +378,23 @@ Registers and stack
 - `v /= 10u` on an `unsigned long`.
 - `g ^= x`, `g &= x` and `g |= x` on a 32-bit global when `x` is held in a register.
 - A structure initializer that leaves a pointer field out (the field is set to 0, like the vendor compiler).
+
+- A project whose `.lcf` file uses the vendor linker's syntax (`memory { … }`, `sections { out org=… addr=… : { *(f_code) }
+  NAME = expr; }`, code copied to RAM) now links: the linker reads that syntax too (`V2_NO_LCF_TULINK`).
+- A jump table of a function placed in another section with `#pragma` stayed in `f_code` (undefined label).
+- `ld (sym),ix` / `lda xde,sym` in assembly with a symbol defined in another file.
+- Pointer + 32-bit index when the index is kept on the stack.
+- A function whose inverted condition jumps to an exit of a `void` function (undefined label).
+- Very large functions (thousands of lines, arrays of structures indexed by a global) that took more than
+  40 minutes or were refused; and functions where no 32-bit register is left for an address (the selector now
+  retries with one register kept out of the allocator).
+- `offsetof` written by hand (`(unsigned short)&(((T *)0)->field)`, also `->tab[k]`) in the initializer of a
+  static variable.
+- A project whose makefile lists many object files (the variables are now read from `make` in small parts:
+  the Windows command line limit made the build fall back to a reader that missed `$(wildcard)`).
+- A variable that is used without being declared is now an error, like the vendor compiler (it was silently
+  treated as `extern`). Calling an undeclared function is still allowed (C89). A missing `#include` and an
+  active `#error` now stop the build.
 
 ### Faster code
 - Loops are laid out body-first, so each iteration takes one jump instead of two.
@@ -375,6 +467,17 @@ Registers and stack
   (`(sym:16)`): one byte and one state less per access. The linker refuses the build if such an address does
   not fit in 16 bits. `V2_NO_GLOBALES_ABS16=1` turns it off.
 
+- An array or structure used through a global pointer or a global array several times in a function is
+  addressed from one base kept in a register (`lda XDE,_sym ; (XDE+k)`) instead of a 32-bit address in every
+  instruction; a base is not kept that way when it would make the stack frame grow.
+- `extern` RAM variables that are not `const` use 16-bit absolute addresses too.
+- `(T *)((u8 *)g + k)` with a constant `k` is one address (`lda X,_g + k`).
+- Shorter address forms: `lda XR,XR+k` when the flags are not needed, `(XR+k)` folded into the access, an
+  index kept in 16 bits, `lda xr,XDE+BC` directly.
+- A `for` loop whose bounds are constants skips the entry test; unreachable code is removed; a 32-bit product
+  by `(2^p ± 1) · 2^k` is done with shifts and adds without saving the helper registers.
+- Compilation of very large functions is much faster.
+
 ### Tools
 - Two builds or test benches running at the same time on Windows no longer fail with "permission denied"
   on the shared compilation cache (a cache file being replaced could not be read, and the other way
@@ -404,6 +507,12 @@ Registers and stack
   release.
 - A 32-bit sum that reads a field of a LOCAL struct (`s.a + s.c`) can be computed on 16 bits, or be refused by
   the assembler (`ld HL,XWA`), in some register layouts.
+
+- The random test bench still finds a few old differences with the vendor compiler (about one program in
+  twenty, always present in earlier versions); they are being reduced and fixed one by one.
+- Some programs take a few more frames than with the vendor compiler during a long loading loop (speed, not
+  a wrong result).
+
 
 #### Found on 2026-12-14 with a versus-fighting engine (about 1,500 lines of C) — to fix
 The engine was run tick by tick against the same C compiled on a PC (and against the vendor compiler, which
@@ -470,3 +579,5 @@ real defects and one name clash. Such a pass could refuse the function instead o
   `(u8)(a32 >> 16)` in an 8-bit register and stores a truncated value; NgpCraft keeps the full value.
 - A volatile read whose value is discarded (`(void)REG8(0x8009);`) is removed by the vendor compiler; NgpCraft
   keeps it (it may acknowledge a hardware flag).
+- Inside a loop, the vendor compiler may hoist `(unsigned long)(l) >> n` (with `l` a `long`) and then shift
+  it arithmetically (`sra`), as if it were signed; NgpCraft shifts it as unsigned.

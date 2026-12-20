@@ -1,4 +1,5 @@
 from __future__ import annotations
+import os
 import re
 from dataclasses import dataclass, field
 
@@ -149,9 +150,27 @@ def encode_line(text: str) -> Encoded:
     return e
 
 _ABS16_SYM = re.compile(r'\((\s*(?:_\w+|L\d+|S\d+)\s*(?:[+-]\s*\w+)?\s*):\s*16\s*\)')
+_ABS16_SYM_LIBRE = re.compile(r'\((\s*(?:[A-Za-z_][\w.$]*)\s*(?:[+-]\s*\w+)?\s*):\s*16\s*\)')
+
+_NON_SYMBOLES = frozenset(n.upper() for n in _REG_NAMES) | frozenset(c.upper() for c in CC_ALIAS) \
+    | frozenset(CC) | {"SR", "F", "F'", "PC"} \
+    | frozenset(n.upper() for n in _BANKED)
+
+def _symbole_libre() -> bool:
+    return not os.environ.get("V2_NO_ASM_SYMBOLE_LIBRE")
+
+def _est_symbole(nom: str) -> bool:
+    if re.fullmatch(r'_\w+|L\d+|S\d+', nom):
+        return True
+    return (_symbole_libre() and re.fullmatch(r'[A-Za-z_][\w.$]*', nom) is not None
+            and nom.upper() not in _NON_SYMBOLES)
 
 def _encode_abs16_symbole(text: str):
     m = _ABS16_SYM.search(text)
+    if m is None and _symbole_libre():
+        m = _ABS16_SYM_LIBRE.search(text)
+        if m is not None and not _est_symbole(re.split(r'[\s+-]', m.group(1).strip())[0]):
+            m = None
     if m is None:
         return None
     e = _encode_line_brut(text[:m.start()] + "(" + m.group(1).strip() + ")" + text[m.end():])
@@ -283,6 +302,8 @@ def _encode_line_brut(text: str) -> Encoded:
                                       imm & 0xFF, (imm >> 8) & 0xFF,
                                       (imm >> 16) & 0xFF, (imm >> 24) & 0xFF]))
         sy = re.fullmatch(r'_\w+|L\d+', src)
+        if sy is None and src not in ('',) and _est_symbole(src) and not re.fullmatch(r'S\d+', src):
+            sy = True
         if sy is not None:
             if dst in R32I:
                 return Encoded(bytes([0x40 | R32I[dst], 0, 0, 0, 0]),
@@ -315,6 +336,10 @@ def _encode_line_brut(text: str) -> Encoded:
 
     def _sym_off(op):
         m = re.fullmatch(r'\(?\s*(_\w+|L\d+|S\d+)\s*(?:([+-])\s*(\w+))?\s*\)?', op)
+        if not m and _symbole_libre():
+            m = re.fullmatch(r'\(?\s*([A-Za-z_][\w.$]*)\s*(?:([+-])\s*(\w+))?\s*\)?', op)
+            if m and not _est_symbole(m.group(1)):
+                m = None
         if not m:
             return None
         add = 0

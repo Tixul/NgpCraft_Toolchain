@@ -1,4 +1,3 @@
-/* 253b 01/12 : FAUX : s8 & u8 / s8 | u8 typé SIGNÉ (thc2 = ANSI = non signé). Cause de oct_2_08 et de OCTET_and_ou. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

@@ -1,4 +1,3 @@
-/* Constant ternaries whose target lives on the stack across calls (Bresenham-style line, both directions). */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

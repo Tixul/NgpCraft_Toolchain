@@ -1,4 +1,3 @@
-/* Regression 253 d: indexed base `lda XBC,_tab` overwritten by a value BORN during the chain (pdroms3 showSprites) */
 #include "game.h"
 
 unsigned long fz_res[16];

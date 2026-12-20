@@ -1,9 +1,3 @@
-/* JUSTESSE (F34) : variable locale long/u32 initialisee depuis une variable s8/s16/u16 => chez nous (237..275)
-   `ld XHL,(_v16)` : lecture 32 bits a l'adresse d'une variable de 1/2 octets (voisins = octets hauts), sans
-   extension. thc : `ld WA,(_v16) ; exts XWA`. Les voisins sont remplis de 0x5A pour rendre l'ecart visible.
-   Attendu pour j=0..3 (v16 = -5 - j, w16 = 0xFFF0 + j, v8 = -1 - j) :
-   [0] t = v16 ; t + 1  => -4 - j (0xFFFFFFFC - j)     [1] u32 t = w16 ; t += 5 => 0xFFF5 + j
-   [2] t = v8 ; t + 1   => -j                           [3] t = v16 ; t * 3 => 3 * (-5 - j) */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

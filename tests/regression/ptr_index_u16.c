@@ -1,4 +1,3 @@
-/* Byte pointer advanced by (u16)(w * 3u) with values above 0x7FFF: the index is unsigned. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,8 +1,3 @@
-/* JUSTESSE (253b, 01/12) : le compteur j est alloué dans E ; la conversion (u32)r8 rangée dans fz_res
-   fait  ld XDE,0x0 ; ld E,(_r8) ; ld (XBC+WA),XDE  => XDE pris comme BROUILLON, j écrasé par r8.
-   Attendu (thc2) : j = 0,1,2,3. Nous : j = 0, puis 2 (r8=1 +1), puis sortie. Même famille que
-   « XWA brouillon constante u32 » et « init tableau de structs (E de XDE) ».
-   Note : case 0 (rs16 = (sa|sa)+(sa-a)) = divergence de PROMOTION (thc2 0x0070, nous ANSI 0xFE70), pas la faute. */
 #include "game.h"
 unsigned long fz_res[24];
 unsigned long fz_emp[24];

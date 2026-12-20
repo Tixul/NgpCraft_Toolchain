@@ -1,4 +1,3 @@
-/* 253b 01/12 : TÉMOIN JUSTE. Cause de oct_2_08 et de OCTET_and_ou. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

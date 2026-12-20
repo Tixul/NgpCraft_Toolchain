@@ -1,4 +1,3 @@
-/* Sums with several constants: 16-bit wrap, signed int, byte terms (not merged), side-effect order, array index. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

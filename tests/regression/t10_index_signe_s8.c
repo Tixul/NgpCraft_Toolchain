@@ -1,8 +1,3 @@
-/* JUSTESSE (audit 01/12, style des projets de Thor, _v2_252_fige) : index signé : dx[] dy[] const s8, nx = x + dx[(d+j)&7]*2, grid[ny][nx] + grid[y+dy[d]][x+dx[d]] en s16
-   reduire.resultat_execution => ÉCART ; valeur exacte calculée selon le C (int 16 bits) :
-   exact = thc2 = 304c00d60b2c2b6c3017960b0bec3e493059f55a0b4e1a083082b5600b4e221e
-   nous         = a4560f6e0b2c2b6ca421a5a30bec3e49a46304f30b4e1a08a48cc4f80b4e221e (s faux, k_out juste)
-*/
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

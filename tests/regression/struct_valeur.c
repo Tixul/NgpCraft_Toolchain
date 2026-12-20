@@ -1,7 +1,3 @@
-/* CORRECTNESS (F40, since 237 at least): a STRUCT passed BY VALUE from a global (`som(g)`), through a pointer
-   (`som(*gp)`) or straight from a call returning a struct (`som(fab(j))`, `som2(1, fab(j), 2)`) pushed 2 or 4
-   bytes (or the buffer ADDRESS) while the caller then removed sizeof(ST) bytes: stack out of sync.
-   thc2 reserves the room and block-copies the struct. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,7 +1,3 @@
-/* REGRESSION 253 (juste sous 252), reduit automatique de v3_3_05 (outils/reduire_thor3.py), copie _v2_226 du 01/12 23:16.
-   Boucle : 5 appels put par tour ; le 1er recoit (u16)(lane[c] - pos[i] + un((u8)(c ^ pal[i]))).
-   asm 253 : push XBC ; lda XBC,_lane ; ... ; ld BC,(XBC+WA) ; pop XBC ; sub BC,IX
-   => l'abri push/pop XBC restaure XBC APRES que lane[c] a ete lu DANS BC : la valeur est ecrasee. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

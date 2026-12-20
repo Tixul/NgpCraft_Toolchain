@@ -1,6 +1,3 @@
-/* Packet 278 b: the F34 lever (32-bit integer destination given as its X form) also caught a POINTER copy from a
-   ternary join (beatmaker `u8 *steps = (track == 0) ? steps_tone[bank] : steps_noise[bank];`): `exts XDE` instead
-   of `ld XDE,XBC`, the pointer was not copied. Integers only now. Expected: same as the vendor compiler. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

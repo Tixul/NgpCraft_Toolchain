@@ -1,4 +1,3 @@
-/* Regression 253 b: pointer chain sheltered from XWA (mul) only on ONE side of a ternary (Over Rev id_lap3_pack_draw) */
 #include "game.h"
 
 unsigned long fz_res[16];

@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). (a+sa)+(c+b) -> rs16 : nous 0x017C, thc2 (8 bits) 0x007C, ANSI 0x027C : ni l'un ni l'autre (retenue partielle). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

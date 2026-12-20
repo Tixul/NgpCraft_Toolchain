@@ -1,4 +1,3 @@
-/* Regression 246: 2-D byte tables indexed by int sums inside a loop with several live values */
 #include "game.h"
 
 unsigned long fz_res[8];

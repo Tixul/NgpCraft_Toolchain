@@ -1,9 +1,3 @@
-/* JUSTESSE (audit 01/12, 3e vague générée, copie 253 = _v2_226 du 01/12 23:16, corrections 253 INCLUSES) :
-   put(i, ADD(gw+2, i*7, gw), pal[ordre[c]], (u8)(c ^ pal[i]), pal[ordre[c]], 0) dans une boucle ; c réaffecté en fin de tour.
-   reduire.resultat_execution => ÉCART sur k_out (arguments de put) ; s identique.
-   exact = thc2 = 60102bc0ab3a66c3700148a5b3992f3d5022081448e29c1960102bc050416693
-   nous         = 60102bc0b946cf14700148a52cb8bbd5502208141ce1da5b60102bc00b0686ab
-   Générateur : outils/gen_thor3.py (graine 1, programme 26). */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

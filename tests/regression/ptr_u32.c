@@ -1,4 +1,3 @@
-/* Pointer converted to a 32-bit integer and stored: the upper 16 bits (cartridge bank) must be kept. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

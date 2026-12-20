@@ -1,8 +1,3 @@
-/* JUSTESSE (audit 01/12, style des projets de Thor, _v2_252_fige) : index lu dans un tableau : lane[car] + pos[ordre[car]], pos[ordre[i]] dans les arguments d'un appel
-   reduire.resultat_execution => ÉCART ; valeur exacte calculée selon le C (int 16 bits) :
-   exact = thc2 = a80c00003bd76785a80c00008b40b5cca80c00003bad4befa80c00008bd2de44
-   nous         = a80c00003bd7a18ba80c00008b40bb6ca80c00003bad0577a80c00008bd26403 (k_out faux : arguments de put)
-*/
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

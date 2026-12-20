@@ -1,7 +1,3 @@
-/* Regression / speed (packet 216 a): (u32)x * (u32)y where x and y are 16-bit values READ
-   THROUGH A POINTER (array element, struct field, *p). The 32-bit helper was called;
-   the 16x16 hardware multiply gives the same 32-bit product. Large factors (0xFFFF, 0x8000)
-   check that the high half of the product is kept; signed factors use muls. */
 #include "game.h"
 
 unsigned long fz_res[48];

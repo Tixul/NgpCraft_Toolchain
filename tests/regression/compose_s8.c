@@ -1,8 +1,3 @@
-/* CORRECTNESS (F35): `x16 op= v8` with v8 a named s8/u8 scalar => before packet 278, `ld WA,(_v8)` read 16 bits
-   at the byte's address (the neighbour became the high byte), without extension. thc: `ld A,(_v8) ; exts WA`.
-   The neighbours hold 0x5A so the fault shows. Expected for j=0..3 (s8v = -100 + j, u8v = 0xF0 + j):
-   [0] g16 = -300 ; g16 -= s8v  => -200 - j          [1] u16v = 0x1000 ; u16v += s8v => 0x1000 - 100 + j
-   [2] g16 = 7 ; g16 += x (param s8 = s8v)  => s8v + 7   [3] g16 = 0 ; g16 -= u8v => -(0xF0 + j) */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

@@ -1,8 +1,3 @@
-/* CORRECTNESS (F38): `d = (u32)&buf[w - 1u] - (u32)buf` after a first block of the same shape: the second
-   `(u32)buf` was a SPILLED copy of an address already held in XWA; the elided copy never wrote its stack slot
-   and the subtraction read that slot (shared with `w`): `sub XBC,(XSP)` gave buf - 1 instead of w - 1.
-   Expected for j=0..3: [0] (u16)d1 = j   [1] (d1 >> 16) & 0xFF = 0   [2] d2 = j - 1 (0xFFFFFFFF for j=0)
-   [3] = 0 */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

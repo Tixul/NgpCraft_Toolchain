@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). comparaison : (b+sa) calcule en 16 bits mais (2+sa) en 8 bits (inc 2,A ; exts DE) -> promotion MIXTE ; ni thc2 ni ANSI. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

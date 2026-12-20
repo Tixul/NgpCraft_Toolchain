@@ -1,4 +1,3 @@
-/* 253b 01/12, vague gen_octets graine 1 (j statique). sb & a -> rs16 : ld A,(_sb) ; and A,(_a) ; ld (_rs16),WA : W jamais charge. JUSTE au banc PAR HASARD (W=0) ; latent. */
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

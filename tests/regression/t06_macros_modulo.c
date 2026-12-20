@@ -1,11 +1,3 @@
-/* JUSTESSE (audit 01/12, style des projets de Thor, _v2_252_fige) : macros ADD/MAP/WRAP (% et &) + tableau 2D ; s = s*9 + MAP(mx,my) + WRAP(mx*32+my) en unsigned long
-   reduire.resultat_execution => ÉCART ; valeur exacte calculée selon le C (int 16 bits) :
-   exact        = 3482a7d95e5a938cfe39f87cdc6f0c4f3c71e83c762ff2005f97c3eed00d4d41 (thc2 faux aussi sur k(j0), s(j1), s(j3))
-   nous         = 900500005e5a938c46050000dc6f0c4f44050000762ff20000050000d00d4d41 : s = 2*WRAP
-   asm : ld XHL,XIZ ; sll 0x3,XHL ; add XHL,XIZ ; ld (XSP+0x2),XHL ; ? ld L,(XBC) ; extz HL ; extz XHL ; add XHL,(XSP+0x2)
-         ld BC,DE ; sll 0x5,BC ; ld HL,IX  <- somme partielle XHL ECRASEE ; add HL,BC ; and HL,0x3ff ; extz XHL ; ld XBC,XHL ; add XBC,XHL ; ld XIZ,XBC
-   (le réduit d'une seule ligne, sans l'appel de put, est JUSTE : il faut la pression)
-*/
 #include "game.h"
 unsigned long fz_res[8];
 unsigned long fz_emp[8];

@@ -1,4 +1,3 @@
-/* Logical loop conditions with side effects (calls, n++) in operands, plus continue/break and a for step. */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

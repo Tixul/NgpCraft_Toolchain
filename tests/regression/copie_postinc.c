@@ -1,4 +1,3 @@
-/* Regression 240: tile copy loops with a post-incremented destination index (pdroms3 loadGfx style) */
 #include "game.h"
 
 unsigned long fz_res[8];

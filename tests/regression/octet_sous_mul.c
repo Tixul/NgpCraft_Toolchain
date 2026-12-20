@@ -1,7 +1,3 @@
-/* Regression (packet 216 b/c): byte additive sub-expression under a 16-bit '*', '/' or '%'
-   (y + 1) * gi, and any byte sub-expression under '+'/'*' inside an outer cast
-   (short)((k & 7) + gi): thc1 -XO computes it IN A BYTE then widens (y = 255 -> 0). We widened
-   first (256), and some paths produced a mixed byte/int form whose high byte was never set. */
 #include "game.h"
 
 unsigned long fz_res[64];

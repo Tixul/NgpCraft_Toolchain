@@ -1,4 +1,3 @@
-/* Regression 245: byte 2-D arrays indexed by computed 16-bit sums (signed index into the middle too) */
 #include "game.h"
 
 unsigned long fz_res[8];

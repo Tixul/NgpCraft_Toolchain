@@ -1,9 +1,3 @@
-/* Packet 278: compound shift by a VARIABLE count (`g16 <<= n`, `t16[i] >>= n` in a loop, `p->c >>= n`,
-   32-bit, 8-bit, local, parameter). Before 278 the compiler refused the function ("quad op non géré: <<=").
-   Expected for j=0..3 (n = j + 1):
-   [0] g16 = -1000 ; g16 >>= n          [1] g32 = 0x12345678 ; g32 <<= n (unsigned long)
-   [2] t16[k] = 0x4000 + k*0x111 ; loop t16[k] >>= n ; sum of t16[0..3]
-   [3] g8 = 0x81 ; g8 <<= n (u8) ; + s.c = 0xF000 ; p->c >>= n ; + local t = -300 ; t <<= n ; + param x <<= n */
 #include "game.h"
 unsigned long fz_res[16];
 unsigned long fz_emp[16];

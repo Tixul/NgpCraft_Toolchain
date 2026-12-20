@@ -1,4 +1,3 @@
-/* Regression 248: ternary join value kept in a register across the join (tile-row fill loop) */
 #include "game.h"
 
 unsigned long fz_res[8];
