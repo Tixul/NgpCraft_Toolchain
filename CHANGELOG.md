@@ -116,6 +116,9 @@ The assembler, the linker and the library are unchanged. Every fix comes with a 
 - `*p = c ? (u8)f() - 0 : 0x80000000UL` (a conditional whose result is kept on the stack, one arm widened from a
   byte) never stored the widened arm: the other arm's value was used. This worked in December and broke later
   (`V2_NO_ELARGI_CASE_JOINTURE`).
+- **`IZ` not saved.** Some address computations used `XIZ` as a scratch register without saving it, so a caller
+  that kept a value in `IZ` (a loop counter) lost it after the call. Found by a random program that read a
+  table far out of bounds; present since at least 2026-12-17 (`V2_NO_SAUVE_IZ_ECRIT`).
 
 ### Programs that were refused and now build
 - An address built with `&`, `|` or `^` from two 32-bit values (`*(u16 *)((aY & ~0x3FFUL) | (u16)x)`, the fast
@@ -162,6 +165,13 @@ The assembler, the linker and the library are unchanged. Every fix comes with a 
 - A jump to a label that holds only another jump goes straight to the final target (`V2_NO_SAUT_VERS_SAUT`).
 - A value copied to another register, computed there and copied back (`ld HL,WA ; add HL,WA ; ld WA,HL`) is
   computed in place: `*(u16 *)(0x9000 + c * 2)` is now the vendor compiler's code (`V2_NO_ALLER_RETOUR_COPIE`).
+- Superoptimizer (after Bansal & Aiken, *Automatic generation of peephole superoptimizers*, ASPLOS 2006): short
+  instruction sequences were collected from the assembly of 862 game modules, shorter equivalents were searched
+  and checked in the emulator's CPU core, then generalized to other registers. The 143 rules found are applied
+  at compile time when the registers and flags they drop are not read afterwards, e.g. `ld A,(XSP+4) ; ld C,A`
+  is `ld BC,(XSP+4)`, `ld C,(g) ; add C,L ; ld (g),C` is `add (g),L` (`V2_NO_REGLES_SUPEROPT`).
+- A register load whose value is never read is removed (`V2_NO_ECRITURE_MORTE`).
+  Together: 1.05 % less code over the 862 modules, no module larger.
 
 ### Known differences with the vendor compiler (NgpCraft gives the C result)
 - `x = x | a; x = x;` on an array element: the vendor compiler removes both statements; NgpCraft keeps the `|`.

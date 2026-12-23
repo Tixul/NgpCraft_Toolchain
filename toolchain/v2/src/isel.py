@@ -26173,6 +26173,17 @@ def _select_modes(fn, mod, _modes, _filet):
                     lines, sel = lines_b, sel_b
             except SelectError:
                 pass
+        if _iz_ecrit_non_sauve(fn, lines, sel):
+            try:
+                sel_b = InstrSelector(_tac_intact(fn), mod, use_graph_coloring=_gc,
+                                      spill_idiome=_spill, callee_exclus=_ex,
+                                      force_sauve=tuple(dict.fromkeys(
+                                          tuple(getattr(sel, "_force_sauve", ())) + ("IZ",))))
+                lines_b = sel_b.select()
+                if not _iz_ecrit_non_sauve(fn, lines_b, sel_b):
+                    lines, sel = lines_b, sel_b
+            except SelectError:
+                pass
         if _filet and lectures_perimees.fautes(sel):
             _repli = _repli or (lines, sel)
             continue
@@ -26201,6 +26212,29 @@ def _xiz_haut_ecrit_non_sauve(fn, lines, sel) -> bool:
         else:
             continue
         if dst in ("XIZ", "QIZ", "QIZL", "QIZH"):
+            return True
+    return False
+
+def _iz_ecrit_non_sauve(fn, lines, sel) -> bool:
+    if fn.is_interrupt or _genv("V2_NO_SAUVE_IZ_ECRIT"):
+        return False
+    for l in lines:
+        c = l.split(";")[0].strip().replace(" ", "\t")
+        if c in ("push\tIZ", "push\tXIZ", "push\tQIZ"):
+            return False
+    for l in lines:
+        parts = l.strip().split(None, 1)
+        if len(parts) < 2 or parts[0].endswith(":"):
+            continue
+        mn = parts[0]
+        ops = [o.strip() for o in parts[1].split(";")[0].split(",")]
+        if mn in _ECRIT_DEST_2 and len(ops) == 2:
+            dst = ops[-1]
+        elif mn in _ECRIT_DEST_1 or mn in _ECRIT_DEST_2:
+            dst = ops[0]
+        else:
+            continue
+        if dst in ("IZ", "IZL", "IZH", "XIZ", "QIZ", "QIZL", "QIZH"):
             return True
     return False
 
@@ -26447,11 +26481,15 @@ def _sans_sauvegarde_inutile(fn, mod, lines, sel):
     lines = _extension_morte(lines, any(
         isinstance(it, Quad) and it.op == "=" and it.a1 is not None and it.a1.kind == OperandKind.RETREG
         for it in fn.body))
+    lines = _ecriture_morte(lines)
     lines = _lecture_fusionnee(lines)
     lines = _decale1_par_add(lines)
     lines = _copie_avant_adresse(lines)
     lines = _octet_range_direct(lines)
     lines = _case_deja_en_registre(lines)
+    lines = _ecriture_morte(lines)
+    lines = _regles_superopt(lines)
+    lines = _ecriture_morte(lines)
     if not getattr(fn, "is_interrupt", False):
         from slots_en_q import compacter_cadre
         lines = compacter_cadre(lines, fn.name, getattr(sel, "_frame_size", 0),
@@ -27549,6 +27587,128 @@ def _case_deja_en_registre(lines):
                     break
             j += 1
     return [l for l in out if l is not None]
+
+_NOM_VOIES_296 = {}
+for _x296 in ("XWA", "XBC", "XDE", "XHL", "XIX", "XIY", "XIZ"):
+    for _n296, _v296 in _voies_x(_x296).items():
+        _NOM_VOIES_296[_n296] = (_x296, frozenset(_v296))
+del _x296, _n296, _v296
+_SRC_SANS_EFFET_296 = re.compile(r"-?(0x[0-9a-fA-F]+|[0-9]+)|\(XSP(\+(0x[0-9a-fA-F]+|[0-9]+))?\)")
+
+def _redefini_en_ligne_droite(lines, i0, x, voies):
+    reste = set(voies)
+    noms = _voies_x(x)
+    for l in lines[i0:]:
+        c = l.split(";")[0].strip()
+        if not c:
+            continue
+        if c.endswith(":"):
+            return False
+        p = c.split(None, 1)
+        mn = p[0].lower()
+        if mn.startswith(("j", "cal", "ret", "swi", "djnz", "reti", "halt")):
+            return False
+        ops = [o.strip() for o in p[1].split(",")] if len(p) > 1 else []
+        lus = set()
+        for o in (ops[1:] if mn in ("ld", "lda") else ops):
+            for tk in re.findall(r"[A-Z]+", o.upper()):
+                lus |= set(noms.get(tk, ()))
+        if mn in ("ld", "lda", "pop") and ops and ops[0] in noms:
+            if lus & reste:
+                return False
+            reste -= set(noms[ops[0]])
+            if not reste:
+                return True
+            continue
+        if lus & reste:
+            return False
+    return False
+
+def _ecriture_morte(lines):
+    if _genv("V2_NO_ECRITURE_MORTE"):
+        return lines
+    if any("$" in l.split(";")[0] for l in lines):
+        return lines
+    out = list(lines)
+    for _passe in range(6):
+        change = False
+        i = 0
+        while i < len(out):
+            p = out[i].split(";")[0].strip().split(None, 1)
+            if len(p) == 2 and p[0].lower() in ("ld", "lda"):
+                ops = [o.strip() for o in p[1].split(",")]
+                if len(ops) == 2 and ops[0] in _NOM_VOIES_296 and (
+                        p[0].lower() == "lda" or ops[1] in _NOM_VOIES_296
+                        or _SRC_SANS_EFFET_296.fullmatch(ops[1])):
+                    x, v = _NOM_VOIES_296[ops[0]]
+                    if (x not in ("XIX", "XIY") or _redefini_en_ligne_droite(out, i + 1, x, v)) \
+                            and _x_mort_voies(out, i + 1, x, voies0=v):
+                        del out[i]
+                        change = True
+                        continue
+            i += 1
+        if not change:
+            break
+    return out
+
+def _regles_superopt(lines):
+    if _genv("V2_NO_REGLES_SUPEROPT"):
+        return lines
+    if any("$" in l.split(";")[0] for l in lines):
+        return lines
+    import superopt_regles as S
+    from asm900.encoder import encode_line
+    S.init(_voies_x)
+
+    def octets(ls):
+        try:
+            return sum(len(encode_line("\t" + S.normal(x)).data) for x in ls)
+        except Exception:
+            return None
+
+    def instr(l):
+        return l.startswith("\t") and l.split(";")[0].strip() and not l.split(";")[0].strip().endswith(":")
+
+    out = list(lines)
+    i, tours = 0, 0
+    while i < len(out) and tours < 20 * len(lines) + 100:
+        tours += 1
+        fait = False
+        for L in (3, 2):
+            w = out[i:i + L]
+            if len(w) < L or not all(instr(l) for l in w):
+                continue
+            r = S.abstraire(w)
+            if r is None:
+                continue
+            cle, li = r
+            for rep, vif, drap in S.REGLES.get(cle, ()):
+                if not drap and not _parcours_sur(out, i + L, _pred_drapeaux_morts):
+                    continue
+                ok = True
+                for k, X in enumerate(li.fam):
+                    morts = frozenset(v for v in range(4) if not (vif[k] >> v) & 1)
+                    if not morts:
+                        continue
+                    if not _x_mort_voies(out, i + L, X, voies0=morts) or (
+                            X in ("XIX", "XIY") and not _redefini_en_ligne_droite(out, i + L, X, morts)):
+                        ok = False
+                        break
+                if not ok:
+                    continue
+                nouv = S.instancier(rep, li.fam, li.dep)
+                if nouv is None:
+                    continue
+                avant, apres = octets(w), octets(nouv)
+                if avant is None or apres is None or apres >= avant:
+                    continue
+                out[i:i + L] = ["\t" + x.replace(" ", "\t", 1) for x in nouv]
+                fait = True
+                break
+            if fait:
+                break
+        i = max(0, i - 2) if fait else i + 1
+    return out
 
 def _copie_x_directe(lines):
     if _genv("V2_NO_COPIE_X_DIRECTE"):
