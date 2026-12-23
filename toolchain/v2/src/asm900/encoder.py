@@ -150,6 +150,7 @@ def encode_line(text: str) -> Encoded:
     return e
 
 _ABS16_SYM = re.compile(r'\((\s*(?:_\w+|L\d+|S\d+)\s*(?:[+-]\s*\w+)?\s*):\s*16\s*\)')
+_ABS16_SYM_PAR = re.compile(r'\(\s*\((\s*(?:_\w+|L\d+|S\d+)\s*[+-]\s*\w+\s*)\)\s*:\s*16\s*\)')
 _ABS16_SYM_LIBRE = re.compile(r'\((\s*(?:[A-Za-z_][\w.$]*)\s*(?:[+-]\s*\w+)?\s*):\s*16\s*\)')
 
 _NON_SYMBOLES = frozenset(n.upper() for n in _REG_NAMES) | frozenset(c.upper() for c in CC_ALIAS) \
@@ -167,6 +168,8 @@ def _est_symbole(nom: str) -> bool:
 
 def _encode_abs16_symbole(text: str):
     m = _ABS16_SYM.search(text)
+    if m is None:
+        m = _ABS16_SYM_PAR.search(text)
     if m is None and _symbole_libre():
         m = _ABS16_SYM_LIBRE.search(text)
         if m is not None and not _est_symbole(re.split(r'[\s+-]', m.group(1).strip())[0]):

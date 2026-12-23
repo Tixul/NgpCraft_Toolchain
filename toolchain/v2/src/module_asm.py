@@ -313,6 +313,8 @@ def _globales_abs16(out, ram):
     def sub(m):
         if m.group(1) not in ram:
             return m.group(0)
+        if m.group(2) and not os.environ.get("V2_NO_ABS16_PARENTHESE"):
+            return "((" + m.group(1) + m.group(2) + "):16)"
         return "(" + m.group(1) + (m.group(2) or "") + ":16)"
     res = []
     for l in out:

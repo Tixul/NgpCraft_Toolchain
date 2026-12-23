@@ -496,6 +496,8 @@ def parse_tac(text: str) -> Module:
                 elif kind == "t" and len(fields) >= 4 \
                         and fields[3].lstrip("-").isdigit():
                     mod.typedefs[int(head)] = int(fields[3])
+                elif kind == "n" and not os.environ.get("V2_NO_TYPE_ENUM"):
+                    mod.typedefs[int(head)] = 6
                 elif kind in ("v", "c") and len(fields) >= 3 \
                         and fields[2].lstrip("-").isdigit():
                     mod.qualified_types[int(head)] = int(fields[2])

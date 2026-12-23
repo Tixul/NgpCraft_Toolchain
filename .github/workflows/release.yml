@@ -1,10 +1,17 @@
-# Builds the ready-to-use zips (Windows, Linux, macOS) and attaches them to a GitHub
-# Release when the release is published. Can also be started by hand (Actions tab).
+# Release on tag push.
+#
+#   git tag v0.3.0 && git push origin v0.3.0
+#
+# builds the ready-to-use zips (Windows, Linux, macOS arm64 and x64), checks that each one can create
+# and build a project, then creates the GitHub Release of that tag with the zips attached and the
+# patch notes taken from CHANGELOG.md: the section whose title contains the tag (`## v0.3.0 — ...`),
+# or else the first section of the file (`## Unreleased — ...`).
+# Started by hand (Actions tab), it only builds the zips and keeps them as workflow artifacts.
 name: release
 
 on:
-  release:
-    types: [published]
+  push:
+    tags: ["v*"]
   workflow_dispatch:
 
 permissions:
@@ -15,13 +22,27 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest, macos-13]
+        os: [windows-latest, ubuntu-latest, macos-latest, macos-15-intel]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+      - name: Version from the tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          v="${GITHUB_REF_NAME#v}"
+          python - "$v" <<'PY'
+          import re, sys
+          p = "ngpcraft.py"
+          t = open(p, encoding="utf-8", newline="").read()
+          t2 = re.sub(r'^VERSION = "[^"]*"', 'VERSION = "%s"' % sys.argv[1], t, count=1, flags=re.M)
+          assert t2 != t or ('VERSION = "%s"' % sys.argv[1]) in t, "VERSION line not found"
+          open(p, "w", encoding="utf-8", newline="").write(t2)
+          PY
+          grep -m1 '^VERSION' ngpcraft.py
       - name: Build
         run: |
           python -m pip install pyinstaller
@@ -32,15 +53,52 @@ jobs:
           ./dist/ngpcraft/ngpcraft new smoke
           ./dist/ngpcraft/ngpcraft build smoke
           test -f smoke/bin/main.ngc
-      - name: Attach to the release
-        if: github.event_name == 'release'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh release upload "${{ github.event.release.tag_name }}" dist/ngpcraft-*.zip --clobber
-      - name: Keep as a workflow artifact
-        if: github.event_name != 'release'
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
           name: ngpcraft-${{ matrix.os }}
           path: dist/ngpcraft-*.zip
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: zips
+          merge-multiple: true
+      - name: Patch notes from CHANGELOG.md
+        shell: bash
+        run: |
+          python3 - "$GITHUB_REF_NAME" <<'PY'
+          import sys
+          tag = sys.argv[1]
+          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
+          starts = [i for i, l in enumerate(lines) if l.startswith("## ")]
+          if not starts:
+              sys.exit("CHANGELOG.md has no '## ' section")
+          pick = next((i for i in starts if tag in lines[i] or tag.lstrip("v") in lines[i].split()), starts[0])
+          end = next((i for i in starts if i > pick), len(lines))
+          body = "\n".join(lines[pick + 1:end]).strip() + "\n"
+          import os
+          repo = os.environ.get("GITHUB_REPOSITORY", "")
+          body += "\nFull history: [CHANGELOG.md](https://github.com/%s/blob/%s/CHANGELOG.md).\n" % (repo, tag)
+          if len(body) > 120000:
+              body = body[:120000] + "\n\n(cut: see CHANGELOG.md)\n"
+          open("notes.md", "w", encoding="utf-8").write(body)
+          print("notes from:", lines[pick], "-", len(body), "chars")
+          PY
+      - name: Create or update the release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -l zips
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release edit "$GITHUB_REF_NAME" --notes-file notes.md
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --title "NgpCraft $GITHUB_REF_NAME" \
+              --notes-file notes.md --prerelease
+          fi
+          gh release upload "$GITHUB_REF_NAME" zips/ngpcraft-*.zip --clobber

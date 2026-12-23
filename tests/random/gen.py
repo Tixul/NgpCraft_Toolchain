@@ -9,6 +9,7 @@ NOMS = list(TYPES)
 NON_SIGNE = {1: "u8", 2: "u16", 4: "u32"}
 CONSTS = [0, 1, 2, 3, 5, 7, 0x7F, 0x80, 0xFF, 0x100, 0x1234, 0x7FFF, 0x8000, 0xFFFF,
           0x10000, 0x12345, 0x7FFFFFFF, 0x80000000, 0xFFFFFFFF, 0xDEADBEEF]
+PTR_MIN = 100000
 NG = 4
 NA = 4
 
@@ -24,8 +25,51 @@ class Gen:
         self.nfonc, self.prof = nfonc, prof
         self.ix = "(unsigned char)" if indice_octet else ""
         self.zone_grise = isinstance(graine, int) and graine >= 5540
+        self.pointeurs = isinstance(graine, int) and graine >= PTR_MIN
+
+    CHAMPS = [("a", "u8"), ("b", "u16"), ("c", "s8"), ("d", "s32"), ("e[{}]", "u8"), ("f", "s16")]
+
+    def acces_ptr(self, ctx):
+        n, t = self.r.choice(ctx["q"])
+        if t == "S":
+            ch, tc = self.r.choice(self.CHAMPS)
+            return f"{n}->{ch.format(f'({self.expr(ctx, 1)}) & 1')}", tc
+        k = self.r.random()
+        if k < 0.35:
+            return f"(*{n})", t
+        return f"{n}[{'1' if k < 0.6 else f'({self.expr(ctx, 1)}) & 1'}]", t
+
+    def valeur_ptr(self, ctx, t):
+        def base():
+            k = self.r.random()
+            if t == "S":
+                return ("s_t" if k < 0.3 else "&s_t[1]" if k < 0.5 else f"&s_t[({self.expr(ctx, 1)}) & 1]")
+            lig = self.r.choice(["0", "1", "2", f"({self.expr(ctx, 1)}) & 1"])
+            return (f"m_{t}[{lig}]" if k < 0.5 else f"&m_{t}[{lig}][{self.r.choice(['0', '1'])}]" if k < 0.75
+                    else f"&m_{t}[{lig}][({self.expr(ctx, 1)}) & 1]")
+        return f"({self.expr(ctx, 1)}) ? {base()} : {base()}" if self.r.random() < 0.4 else base()
+
+    def instr_ptr(self, ctx, prof):
+        n, t = self.r.choice(ctx["qlib"])
+        if prof <= 0 or self.r.random() < 0.55:
+            return ["=", f"{n} = {self.valeur_ptr(ctx, t)};"]
+        dans = dict(ctx, boucle=True, qlib=[x for x in ctx["qlib"] if x[0] != n])
+        corps = self.bloc(dans, prof - 1, 2)
+        if t == "S":
+            ch, tc = self.r.choice(self.CHAMPS)
+            pas = [["=", f"{n}->{ch.format('1')} = ({c(tc)})({self.expr(dans, 2)});"], ["=", f"{n}++;"]]
+        else:
+            sans = dict(dans, q=[x for x in dans["q"] if x[0] != n])
+            pas = self.r.choice([[["=", f"*{n}++ = ({c(t)})({self.expr(sans, 2)});"]],
+                                 [["=", f"{n}[0] = ({c(t)})({self.expr(dans, 2)});"], ["=", f"{n}++;"]],
+                                 [["=", f"{n}[1] = ({c(t)})({self.expr(dans, 2)});"], ["=", f"{n} += 1;"]]])
+        fin = "s_t" if t == "S" else f"m_{t}[0]"
+        return ["seq", ["=", f"{n} = {self.valeur_ptr(ctx, t)};"], ["for", self.r.randint(1, 2), corps + pas],
+                ["=", f"{n} = {fin};"]]
 
     def feuille(self, ctx):
+        if ctx.get("q") and self.r.random() < 0.28:
+            return self.acces_ptr(ctx)[0]
         r = self.r.random()
         if r < 0.25 and ctx["vars"]:
             return self.r.choice(ctx["vars"])[0]
@@ -84,6 +128,8 @@ class Gen:
         return self.feuille(ctx)
 
     def lvalue(self, ctx):
+        if ctx.get("q") and self.r.random() < 0.35:
+            return self.acces_ptr(ctx)
         r = self.r.random()
         if r < 0.35 and ctx["vars"]:
             return self.r.choice(ctx["vars"])
@@ -96,6 +142,8 @@ class Gen:
         return f"(*p_{t})", t
 
     def instr(self, ctx, prof=2):
+        if ctx.get("qlib") and self.r.random() < 0.25:
+            return self.instr_ptr(ctx, prof)
         k = self.r.random()
         if k < 0.45 or prof <= 0:
             lv, t = self.lvalue(ctx)
@@ -121,7 +169,11 @@ class Gen:
         return ["=", f"{lv} = ({c(t)})({self.expr(ctx)});"]
 
     def bloc(self, ctx, prof, n):
-        return [self.instr(ctx, prof) for _ in range(self.r.randint(1, n))]
+        out = []
+        for _ in range(self.r.randint(1, n)):
+            x = self.instr(ctx, prof)
+            out += x[1:] if x[0] == "seq" else [x]
+        return out
 
     def programme(self, njeux=4):
         fonctions = []
@@ -130,15 +182,21 @@ class Gen:
             params = [(f"a{i}", self.r.choice(NOMS)) for i in range(3)]
             locs = [(f"v{i}", self.r.choice(NOMS)) for i in range(self.r.randint(1, 4))]
             ctx = {"vars": params + locs, "appelables": [f"f{j}" for j in range(k)], "ptr": True}
+            ptrs = []
+            if self.pointeurs:
+                ptrs = [(f"q{i}", self.r.choice(["u8", "u16", "u32"])) for i in range(self.r.randint(1, 2))]
+                if self.r.random() < 0.5:
+                    ptrs.append(("r0", "S"))
+                ctx["q"] = ctx["qlib"] = ptrs
             corps = self.bloc(ctx, 2, 7)
             ret = self.expr(ctx)
-            fonctions.append({"nom": f"f{k}", "tr": tr, "params": params, "locs": locs,
+            fonctions.append({"nom": f"f{k}", "tr": tr, "params": params, "locs": locs, "ptrs": ptrs,
                               "init": [lit(self.r.choice(CONSTS)) for _ in locs],
                               "corps": corps, "ret": ret})
         entrees = [[self.r.choice(CONSTS) ^ self.r.getrandbits(16) for _ in range(3 * self.nfonc)]
                    for _ in range(njeux)]
         globs = [[self.r.getrandbits(32) for _ in range(len(NOMS) * (NG + NA))] for _ in range(njeux)]
-        return {"fonctions": fonctions, "entrees": entrees, "globs": globs}
+        return {"fonctions": fonctions, "entrees": entrees, "globs": globs, "pointeurs": self.pointeurs}
 
 def _instr_c(n, ind):
     p = "    " * ind
@@ -164,6 +222,10 @@ def rendre(prog):
         L.append(f"{c(t)} t_{t}[{NA}];")
     for t in ("u8", "u16", "u32"):
         L.append(f"{c(t)} *p_{t};")
+    if prog.get("pointeurs"):
+        L += [f"{c(t)} m_{t}[3][4];" for t in ("u8", "u16", "u32")]
+        L += ["typedef struct { unsigned char a; unsigned short b; signed char c; long d; unsigned char e[2];"
+              " short f; } S;", "S s_t[4];"]
     L += [f"unsigned long fz_res[{nj * nf}];", f"unsigned long fz_emp[{nj * nf}];",
           "unsigned char fz_fait;", ""]
     L.append(f"static const unsigned long fz_in[{nj}][{3 * nf}] = {{")
@@ -182,6 +244,8 @@ def rendre(prog):
         L.append("{")
         for (n, t), v in zip(f["locs"], f["init"]):
             L.append(f"    {c(t)} {n} = ({c(t)}){v};")
+        for n, t in f.get("ptrs", ()):
+            L.append(f"    S *{n} = s_t;" if t == "S" else f"    {c(t)} *{n} = m_{t}[{int(n[1:]) + 1}];")
         L.append("    unsigned char i1, i2, i3, i4;")
         L += [l for x in f["corps"] for l in _instr_c(x, 1)]
         L.append(f"    return ({c(f['tr'])})({f['ret']});")
@@ -191,6 +255,10 @@ def rendre(prog):
         for t in NOMS:
             L.append(f"    h = ((h << 5) ^ (h >> 27)) + (unsigned long)g_{t}[{i}]"
                      f" + ((unsigned long)t_{t}[{i}] << 3);")
+    if prog.get("pointeurs"):
+        ptr = [f"m_{t}[{i}][{j}]" for t in ("u8", "u16", "u32") for i in range(3) for j in range(4)]
+        ptr += [f"s_t[{i}].{x}" for i in range(4) for x in ("a", "b", "c", "d", "e[0]", "e[1]", "f")]
+        L += [f"    h = ((h << 5) ^ (h >> 27)) + (unsigned long){x};" for x in ptr]
     for t in ("u8", "u16", "u32"):
         for i in range(NA):
             L.append(f"    if (p_{t} == &t_{t}[{i}]) h ^= {i + 1}UL << {('u8', 'u16', 'u32').index(t) * 4};")
@@ -202,6 +270,17 @@ def rendre(prog):
         for i in range(NG):
             L.append(f"        g_{t}[{i}] = ({c(t)})fz_gl[j][{k * 8 + i}];")
             L.append(f"        t_{t}[{i}] = ({c(t)})fz_gl[j][{k * 8 + 4 + i}];")
+    if prog.get("pointeurs"):
+        k = 0
+        for t in ("u8", "u16", "u32"):
+            for i in range(3):
+                for j in range(4):
+                    L.append(f"        m_{t}[{i}][{j}] = ({c(t)})(fz_gl[j][{k % 48}] ^ {k * 37 % 251});")
+                    k += 1
+        for i in range(4):
+            for x, t in (("a", "u8"), ("b", "u16"), ("c", "s8"), ("d", "s32"), ("e[0]", "u8"), ("e[1]", "u8"), ("f", "s16")):
+                L.append(f"        s_t[{i}].{x} = ({c(t)})(fz_gl[j][{k % 48}] ^ {k * 37 % 251});")
+                k += 1
     L.append("        p_u8 = t_u8; p_u16 = t_u16; p_u32 = t_u32;")
     for k, f in enumerate(F):
         args = ", ".join(f"({c(t)})fz_in[j][{3 * k + i}]" for i, (_n, t) in enumerate(f["params"]))

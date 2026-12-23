@@ -305,6 +305,11 @@ class Sema:
             sym = getattr(e, "_sym", None) or self.symtab.lookup(e.name)
             ev = getattr(sym, "enum_value", None) if sym is not None else None
             return ev
+        if isinstance(e, Sizeof) and not os.environ.get("V2_NO_DIMENSION_SIZEOF"):
+            return self._sizeof_constant(e.arg)
+        if isinstance(e, Conditional) and not os.environ.get("V2_NO_DIMENSION_SIZEOF"):
+            c = self._const_eval(e.cond)
+            return None if c is None else self._const_eval(e.then_val if c else e.else_val)
         if isinstance(e, Cast):
             return self._const_eval(e.operand)
         if isinstance(e, UnaryOp):
@@ -331,9 +336,50 @@ class Sema:
                     "/": lambda: a // b, "%": lambda: a % b,
                     "&": lambda: a & b, "|": lambda: a | b, "^": lambda: a ^ b,
                     "<<": lambda: a << b, ">>": lambda: a >> b,
+                    "==": lambda: int(a == b), "!=": lambda: int(a != b), "<": lambda: int(a < b),
+                    ">": lambda: int(a > b), "<=": lambda: int(a <= b), ">=": lambda: int(a >= b),
+                    "&&": lambda: int(bool(a and b)), "||": lambda: int(bool(a or b)),
                 }[e.op]()
             except (KeyError, ZeroDivisionError):
                 return None
+        return None
+
+    def _sizeof_constant(self, arg) -> Optional[int]:
+        if isinstance(arg, StringLiteral):
+            return len(arg.value) + 1
+        t = self._resolve_type(copy.deepcopy(arg)) if isinstance(arg, Type) else self._type_sizeof(arg)
+        if t is None:
+            return None
+        from .tac_writer import TacWriter
+        w = TacWriter()
+        w.symtab = self.symtab
+        return w.sizeof_type(t) or None
+
+    def _type_sizeof(self, e) -> Optional[Type]:
+        def _nu(t):
+            if isinstance(t, (StructType, UnionType)) and not t.fields and t.tag:
+                d = getattr(self.symtab.lookup_tag(t.tag), "type", None)
+                return d if d is not None else t
+            return t
+        if isinstance(e, Identifier):
+            sym = getattr(e, "_sym", None) or self.symtab.lookup(e.name)
+            return _nu(self._resolve_type(sym.type)) if sym is not None and sym.type is not None else None
+        if isinstance(e, Cast):
+            return _nu(self._resolve_type(copy.deepcopy(e.target_type)))
+        if isinstance(e, (ArrayIndex, UnaryOp)):
+            if isinstance(e, UnaryOp) and e.op != "*":
+                return None
+            t = self._type_sizeof(e.array if isinstance(e, ArrayIndex) else e.operand)
+            if isinstance(t, ArrayType):
+                return _nu(self._resolve_type(t.element))
+            return _nu(self._resolve_type(t.target)) if isinstance(t, PtrType) else None
+        if isinstance(e, MemberAccess):
+            t = self._type_sizeof(e.obj)
+            if isinstance(t, PtrType):
+                t = _nu(self._resolve_type(t.target))
+            for f in getattr(t, "fields", None) or []:
+                if f.name == e.field:
+                    return _nu(self._resolve_type(f.type))
         return None
 
     def _resolve_type(self, t: Type) -> Type:

@@ -159,9 +159,13 @@ commands in `ngpcraft` are planned.
 
 The compiler reproduces the vendor compiler's behaviour, including its surprises:
 
-- **Arithmetic between small constants is done on 8 bits.** `(6 & 15) << 8` is `0`, not
-  `0x600`. Cast to a 16-bit type first: `((unsigned short)6 & 15) << 8`. This is why the
-  `RGB()` macro of the example casts each component.
+- **Arithmetic between bytes is done on 8 bits**, without the integer promotion of ANSI C
+  (vendor manual § 3.12.1): `(6 & 15) << 8` is `0`, not `0x600`, and with two `unsigned char`
+  `a + b` is computed on 8 bits even when stored into a 16-bit variable. Cast an operand to a
+  16-bit type to get the ANSI result: `((unsigned short)6 & 15) << 8`, `(u16)a + b`. This is why
+  the `RGB()` macro of the example casts each component. The compiler prints a **warning** where
+  a byte result is used as a 16-bit value and its high byte is lost (`V2_AVERT_OCTETS=tout`
+  reports more places, `V2_NO_AVERT_OCTETS=1` turns the warning off).
 - `int` is 16 bits; `long` is 32 bits; pointers are 32 bits.
 - **`float` and `double` are not supported yet in your own C code** (the compiler rejects them).
   The library's floating point routines serve objects built by the vendor compiler, and the
@@ -181,7 +185,7 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
 | Assembler | `toolchain/v2/src/asm900/` |
 | Linker | `toolchain/tools/t900ld.py`, `toolchain/tools/rel_input.py` (vendor objects), `toolchain/tools/ngpc.lcf` |
 | Library | `toolchain/lib/` : `ngpcraft.t9lib` (linked by `ngpcraft build`), `ngpcraft.lib` (same library for the vendor tools), sources, headers, see its README |
-| Release build | `build_release.py`, `.github/workflows/release.yml` |
+| Release build | `build_release.py`, `.github/workflows/release.yml` (see *Making a release*) |
 | Tests | `tests/` |
 
 ## Tests
@@ -200,7 +204,26 @@ use.
 
 ## Changes
 
-What changed between versions: [CHANGELOG.md](CHANGELOG.md).
+What changed between versions: [CHANGELOG.md](CHANGELOG.md). The notes of each release on the
+*Releases* page are the matching section of that file.
+
+## Making a release
+
+Pushing a version tag is all it takes:
+
+```
+git tag v0.3.0
+git push origin v0.3.0
+```
+
+The `release` workflow (`.github/workflows/release.yml`) then builds the four zips (Windows, Linux,
+macOS arm64, macOS x64) with the version of the tag, checks that each one creates and builds a
+project, and publishes the GitHub Release of the tag (marked as a pre-release while the project is
+in alpha) with the zips attached. Its notes are the section of `CHANGELOG.md` whose title contains
+the tag (`## v0.3.0 — 2026-12-22`), or else the first section of the file (`## Unreleased — ...`).
+If a zip fails to build, nothing is published; push the tag again after the fix
+(`git push --delete origin v0.3.0`, then tag again). Started by hand from the *Actions* tab, the
+workflow only builds the zips and keeps them as workflow artifacts.
 
 ## License
 

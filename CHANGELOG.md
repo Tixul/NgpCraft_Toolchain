@@ -1,6 +1,181 @@
 # Changelog
 
-## Unreleased — 2026-12-19
+## Unreleased — 2026-12-23
+
+Compiler fixes found with random test programs and two new generators, and a faster mode 7 inner loop.
+The assembler, the linker and the library are unchanged. Every fix comes with a small test program in
+`tests/regression/` and has its own `V2_NO_...` switch (see *Debug switches* in the README).
+
+### Wrong code fixed
+- **Comparison of two indexed pointer elements.** `a[i] < b[j]` (also `<=`, `>`, `>=`), where `a` and `b` are pointers
+  and the indices are variables, was computed with its two sides swapped: a high-score table was sorted the wrong
+  way (`V2_NO_CMP_INDEXES_ORDRE`).
+- **Fields of an array element.** `b = &pool->items[i]; ... b->w` could read the field through a register that was
+  never loaded. The template modules `ngpc_bullet` (`ngpc_bullet_hits`: random width and height) and
+  `ngpc_metasprite` (`ngpc_mspr_draw`: random tile number) were affected (`V2_NO_MAISON_DE_CHAINE`).
+- `return p->d + 1;` with `d` a `long` returned a wrong value (`V2_NO_CHAMP_PLUS_IMM_L`).
+- `return (g >> 2) | x;` in a function returning `unsigned short`, with `g` a `short`, shifted `g` as unsigned
+  (`V2_NO_BITPACK_DECALAGE_SIGNE`).
+- `table[*(u16 *)0x550C]`: the index could be read from a register that was never loaded, in large functions
+  (`V2_NO_ECHELLE_DEPUIS_CASE`, `V2_NO_CONST_ADR_CASE32`).
+- `byte_var += wide_value` could change `IZ`, which belongs to the caller (`V2_NO_COMPOSE_SRC_WA_DIRECT`).
+- `p + sizeof(T)` cut the pointer to 16 bits; `sizeof` is now a signed `int` constant, as in the vendor compiler
+  (`V2_NO_SIZEOF_TYPE`, `V2_NO_PTR_SIZEOF_LITTERAL`).
+- An `enum` constant is a signed `int`, as in the vendor compiler: `e < 0` and `e + p` (pointer plus enum) were
+  computed as unsigned (`V2_NO_TYPE_ENUM`, `V2_NO_CMP_ENUM_INT`, `V2_NO_PTR_PLUS_ENUM`).
+- Pointers could be cut to 16 bits in nested `? :`, in pointer chains, in `k[p]` (index first) and in pre-computed
+  addresses (`V2_NO_TERNAIRE_PTR_IMBRIQUE`, `V2_NO_CHAINE_TYPE_PTR`, `V2_NO_INDICE_POINTEUR_INVERSE`,
+  `V2_NO_PREALLOUE_PTR`).
+- Mixed widths with a read through a pointer (`u32 = *p16 * x`, `long` field plus a byte, comparisons of
+  values of different widths) could use the wrong half of a register (`V2_NO_PRODUIT32_DEREF`,
+  `V2_NO_AIDE32_SIGNE_DEREF`, `V2_NO_COMPOSE_LARGEURS`, `V2_NO_OPERANDES_LARGEURS`, `V2_NO_COMPARE_LARGEURS`).
+- A 32-bit `? :` whose value was dead in one arm could restore a saved register in only one arm
+  (`V2_NO_ABRI_VALEUR_MORTE`).
+- `q = gp; q += w + v;` could advance a register that still held another value (`V2_NO_AVANCE_BASE_ABRITEE`,
+  `V2_NO_ABRI_ALLOC_UN_BRAS`).
+- A value saved on the stack (`push`) before a comparison fused with its jump was popped in one branch only:
+  the stack was off by four bytes and the program crashed (`V2_NO_PRECOPIE_CMP_FUSIONNEE`).
+- A product of two bytes kept as a 16-bit value and spilled to the stack was stored as one byte and read back as
+  a word (`V2_NO_PRODUIT_CASE_MOT_MEM`).
+- A spilled 32-bit value could be read, after the label of a `||`, from a register whose content was no longer
+  valid (`V2_NO_CASE_RANGEE_JONCTION`).
+- The two arms of a `? :` could leave their result in two different registers (`V2_NO_JONCTION_DECISION_UNIQUE`).
+- **Pointers and structures.** A register holding an address that is still needed (`r0->field = ...`, `*p`,
+  `table[i]`, `q[...] &= ...`) could be overwritten by another computation of the same statement when registers were
+  scarce: an index, a loaded table address, a byte value, a constant, a shift, a product or the result of a
+  comparison. The value was then written to, or read from, the wrong place. Found with random programs using
+  pointers and structures, in long expressions, loops and `? :`. Each case has its own switch
+  (`V2_NO_ABRI_...`, `V2_NO_JONCTION_CHAINE_...`, `V2_NO_SCRATCH_...`, `V2_NO_CHAINE_...`).
+- A hexadecimal constant above 32767 without suffix (`0x9802`) is an `unsigned int`, also after folding:
+  `(k + 0x9802) >> 1`, `k / 0x9802`, `(u32)(0x9800 + 2)` were computed as signed (`V2_NO_LITTERAL_HEXA_UINT`,
+  `V2_NO_PLIE_UINT_HEXA`).
+- `u32 v = ~0x67ff;` and `u32 v = -2;` stored 0x000098xx / 0x0000fffe: the constant is now sign-extended to 32 bits
+  (`V2_NO_PLIE_TILDE_SIGNE`, `V2_NO_IMM_NEGATIF_32`).
+- Order of evaluation when an index or an operand contains a function call: same order as the vendor compiler
+  (`V2_NO_LIGNE_APPEL_DABORD`, `V2_NO_VALEUR_DEUX_APPELS_DABORD`, `V2_NO_INDEX_APPEL_TYPE_COMMUN`,
+  `V2_NO_DEUX_CASTS_POIDS_APPELS`).
+- `(u16)(u32)symbol` compared or stored could use the wrong half of the address (`V2_NO_CMP_MOITIE_BASSE_CHAINE`,
+  `V2_NO_TRONQUER_HORS_CHAINE`).
+- A shifted 8-bit constant (`200 << n`, `(u8)0x45 << n`) used in an arm of `? :`, or combined with a byte
+  (`w = (3 << (n & 7)) + b`, seven operators), was cut to 8 bits. It is now computed as an `int`; when the result
+  goes to a byte, the whole computation stays in a byte (`V2_NO_TERNAIRE_DECALAGE_LITTERAL`,
+  `V2_NO_ARBRE_LITTERAL_DECALE`).
+- `(u32)((u16)K1 * (u16)k2) >> n` with two values known at build time shifted the 32 bits of the product instead
+  of its 16 bits (`V2_NO_PRODUIT_CONSTANT_DECALE`).
+- `(u16)a * (u16)((u8)b * (u8)c)`: a factor that is itself a product of two bytes was cut to its low byte. Its
+  16 bits are now used (`V2_NO_MUL_OCTET_PRODUIT`).
+- `r = ((u8)v >= 0x80000000UL) || f();`: a byte compared with a constant that does not fit in a byte could be
+  compared with the low byte of the constant, so the test was always true. A constant left side of `&&` / `||` is
+  now decided at build time (`V2_NO_LOGIQUE_GAUCHE_CONSTANTE`, `V2_NO_CMP_BRANCHE_OCTET_CASE`).
+- A 32-bit comparison could take, as a work register, a register still holding the result of a shift
+  (`V2_NO_LIBRE_ICI_DETOUR`).
+- The address of an array shared by several accesses could be overwritten by the index of another array when
+  registers were scarce (`V2_NO_ALU_IMM_X_RECOPIE_TRANSFORMEE`).
+- In `t[f()] - g()` and similar arithmetic or shifts, `g()` is now called first when `t` has 16-bit
+  elements (or 8-bit elements and `g()` is a direct call under arithmetic), as the vendor compiler does; with
+  32-bit elements `f()` stays first (`V2_NO_INDEX_APPEL_ETROIT`).
+- `(u16)(0 + *p32)`: a 32-bit value read through a pointer and kept in a register also had a stack slot
+  that was never written; the next copy read the empty slot (`V2_NO_DEREF_ACC_CASE`).
+- `(u32)x - (u32)x` with `x` on the stack put the 0 in `XHL` while the result lived in `XWA`
+  (`V2_NO_PLI_XX_DEST_ALLOUEE`).
+- `(u8)((long)K) << n` (a constant cast to a wide type, then to a byte, then shifted) is shifted as an `int`,
+  like the vendor compiler; it was cut to 8 bits (`V2_NO_CAST_LARGE_LITTERAL`).
+- `x32 | *p` / `x32 ^ *p` (a 32-bit value combined with memory) cleared the high half of `x32` when it was held
+  in a 32-bit register allocated under its 16-bit name (`extz XHL`) (`V2_NO_ALU_MEM_SOURCE32`).
+- `t[f0() & 3] = f1()` (a call on both sides of `=`): the destination's call now runs first, like the vendor
+  compiler; NgpCraft called `f1` first, which changed the result when the two calls share state
+  (`V2_NO_DEST_APPEL_DABORD_EGAL`).
+- `(u8)a * (u8)(v ^ 128)` with `v` a local that holds a constant: the vendor compiler folds the factor and
+  shifts in 8 bits (the product is truncated); NgpCraft now does the same instead of a 16-bit `mul`
+  (`V2_NO_PRODUIT_P2_VIA_OPERATION`).
+- `(u16)((c ? *p : 0) >> fa()) >> fb()`: when the left side's weight was unknown, `fa` was called first; the
+  vendor compiler calls `fb` first, and NgpCraft now does too (`V2_NO_POIDS_INCONNU_APPEL`).
+- A byte divisor moved out of the way of the dividend could land in a register that still held a live value
+  (`x - (… / ((u8)*p | 1) ? … : …)` lost `x`); it now goes to IX/IY/IZ or the next allocation attempt
+  (`V2_NO_DIVISEUR_SCRATCH_HABITE`).
+- A module global in RAM accessed at a constant offset (`tab[1] = x` with `static T tab[8]`) was written as
+  `(sym + k:16)`. The vendor assembler binds `:16` to the last term and the vendor linker then drops `k`, so a
+  project assembled with the vendor tools wrote every element to `tab[0]`. NgpCraft now writes `((sym + k):16)`,
+  which both assemblers read the same way (`V2_NO_ABS16_PARENTHESE`).
+- A conditional whose arm is an unsuffixed constant from 32768 to 65535 (`c ? 0x8304 : 0x8800`, `c ? s16 : 40000`)
+  had type `int`, so widening it to 32 bits sign-extended it (0xFFFF8800). In C a hexadecimal constant there is
+  `unsigned int` and a decimal one `long`; NgpCraft now follows that, like the vendor compiler
+  (`V2_NO_TERNAIRE_LITTERAL_HORS_INT`).
+- An address computed with 16-bit integers and cast to a pointer (`*(u16 *)(0x9000 + c * 2)`) was computed on
+  32 bits, without the wrap at 65536 that `unsigned int` arithmetic has. It is now computed on 16 bits and then
+  extended, like the vendor compiler (`V2_NO_CAST_PTR_ARITH_16`).
+- A 32-bit value kept on the stack and copied after a call (`f0(…, a || t[i]) >> (f2() & 31)`) was copied from
+  the register it had been computed in, which the call had overwritten; it is now read back from its stack slot
+  (`V2_NO_SPILL_COPIE4_PREUVE`).
+- A 16-bit index computed in a register and added to an address (`t[(sc >> n) & 3] = ...`) was used with
+  the stale high half of its 32-bit register, so the byte was written at a random address. The index is now
+  extended before the 32-bit addition, like the vendor compiler (`V2_NO_INDEX16_X_ETENDU`).
+- Assigning a 32-bit parameter inside a loop (`for (i = 0; i < 4; i++) a1 = 0;` with `a1` a `long`
+  parameter) went through a register that held the loop counter: the loop never ended. A free register is now
+  used (`V2_NO_PARAM_ECRIT32_SANS_WA`).
+- `*p = c ? (u8)f() - 0 : 0x80000000UL` (a conditional whose result is kept on the stack, one arm widened from a
+  byte) never stored the widened arm: the other arm's value was used. This worked in December and broke later
+  (`V2_NO_ELARGI_CASE_JOINTURE`).
+
+### Programs that were refused and now build
+- An address built with `&`, `|` or `^` from two 32-bit values (`*(u16 *)((aY & ~0x3FFUL) | (u16)x)`, the fast
+  scanline of a mode 7 demo) was refused (`V2_NO_LOGIQUE_HORS_PTR`).
+- A constant shift takes the type of its left operand, as in the vendor compiler: `(long)7 >> (0x80000000UL & 31)`
+  was refused (`V2_NO_PLIE_DECALAGE_GAUCHE`).
+- A long sum of constants no longer takes exponential time to compile (`V2_NO_MEMO_CONSTANTES`).
+
+### Faster code
+- Mode 7 inner loop: ideas taken from the LLVM backend for the NGPC by Thor (`sodthor/ngpcdev`). Once his fast
+  mode 7 scanline builds (see above), its per-pixel cost went from 207 to 126.5 cycles (vendor compiler: 193):
+  - `x >> 16` whose upper half is not read afterwards is one move from the upper half of a register
+    (`ld HL,QDE`) instead of a 16-step shift (`V2_NO_HAUT16_PAR_Q`);
+  - `and`/`or`/`xor` of a 32-bit register with a constant that leaves its upper word unchanged is done on 16 bits
+    (`V2_NO_ALU32_MOT_BAS`); `x32 | (u16)y` is a 16-bit `or` without zero extension (`V2_NO_OR_EXTZ_16`);
+  - the second byte of a value is read from the high half of its register (`ld A,H`) instead of shifting it down
+    (`V2_NO_OCTET_HAUT_PAR_H`);
+  - a 32-bit accumulator stays in a register inside tight loops instead of going to the stack at each step
+    (`V2_NO_MORT_PAR_REDEF`, `V2_NO_SUIVRE_LOCALE_PROMUE`, `V2_NO_LOCALE_FROIDE_EN_PILE`);
+  - `sll 1,R` is `add R,R` when the flags are not read (`V2_NO_DECALE1_PAR_ADD`);
+  - a load followed by an operation on the loaded value is one instruction, `or HL,(XWA)`, `cp A,(XHL)`
+    (`V2_NO_LECTURE_FUSIONNEE`);
+  - a register copy used only to form an address is removed (`V2_NO_COPIE_AVANT_ADRESSE`);
+  - a byte is stored straight from the register that holds it (`ld (XBC+1),L`) instead of going through `A`
+    (`V2_NO_OCTET_RANGE_DIRECT`);
+  - a stack slot read again while its value is still in a register becomes a register copy, or nothing
+    (`V2_NO_CASE_DEJA_EN_REGISTRE`).
+- `(s32)a * (s32)b` with two 16-bit values uses the CPU's 16 x 16 multiplication in place: no library call
+  (`V2_NO_AIDE_MUL_16X16`, `V2_NO_MUL_16X16_SUR_PLACE`).
+- An index used by several arrays in a row (`x[k]`, `y[k]`, `z[k]`) is scaled once (`V2_NO_INDICE_COMMUN`).
+- A sign or zero extension whose high half is never read is removed (`V2_NO_EXT_HAUT_MORT`).
+- The count of a shift by a byte variable (`w >> (n & 7)`, `1 << (7 - n)`) stays in a byte instead of being
+  widened to an `int` first, like the vendor compiler (`V2_NO_COMPTE_OCTET_NATUREL`).
+- A copy of an address into the register of an addressing chain (needed by some functions to compile at all)
+  is only used when no other way works: the per-pixel loop of a mode 7 demo no longer stores and reloads a
+  value on the stack at each pixel (`V2_NO_COPIE_CHAINE_EN_REPLI`).
+- A value kept across inline assembly (`__asm("swi 1")`) can stay in the upper half of `XIZ` instead of the
+  stack, as the vendor compiler does; the line must not name a 32-bit register, `IX`/`IY`/`IZ` or `SP`, jump, push
+  or pop (`V2_NO_SLOTS_Q_ASM_OPAQUE`).
+- `++R32(addr)` (32-bit at a constant address) is `ld XWA,1 ; add (addr),XWA` when `XWA` is free
+  (`V2_NO_CONST_ADR_U32_XWA`).
+- A byte copied into `IZ` from `IX`/`IY` no longer makes `XIX`/`XIY` live across a call when the upper byte of
+  `IZ` is never read (`V2_NO_COPIE_OCTET_HAUT_MORT`).
+- A jump to a label that holds only another jump goes straight to the final target (`V2_NO_SAUT_VERS_SAUT`).
+- A value copied to another register, computed there and copied back (`ld HL,WA ; add HL,WA ; ld WA,HL`) is
+  computed in place: `*(u16 *)(0x9000 + c * 2)` is now the vendor compiler's code (`V2_NO_ALLER_RETOUR_COPIE`).
+
+### Known differences with the vendor compiler (NgpCraft gives the C result)
+- `x = x | a; x = x;` on an array element: the vendor compiler removes both statements; NgpCraft keeps the `|`.
+- `(u16)((u16)s8 * (u16)K)` with a constant `K` above 0xFFFF: the vendor compiler may fold the product without the
+  casts and store a value wider than 16 bits; NgpCraft gives the 16-bit C product.
+- `(u16)s8 * (u16)u8` (a signed and an unsigned byte, each widened): the vendor compiler multiplies the two
+  bytes unsigned (`mul WA,r8`) without sign-extending the signed one; NgpCraft gives the C product. The same
+  holds for `(u16)s8 * (u16)s8`.
+- `256 & (1 ? (s8)-1 : u8v)` and `(1 ? (u8)255 + (u8)255 : s8v) << n`: when the condition is a constant, the
+  vendor compiler keeps the chosen arm as an unsigned byte (255, 254); NgpCraft gives the C values (-1, 510).
+- `(u32)(1 - x) <= 0u`: the vendor compiler tests the flags of the subtraction (that is, `1 <= x`); NgpCraft
+  tests `1 - x == 0`, the C result.
+
+## v0.2.2 — 2026-12-20
 
 Compiler and assembler fixes, and one speed improvement. The linker and the library are unchanged.
 Every fix below comes with a small test program in `tests/regression/`; each one has its own
