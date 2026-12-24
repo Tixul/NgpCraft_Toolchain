@@ -7,6 +7,12 @@ The assembler, the linker and the library are unchanged. Every fix comes with a 
 `tests/regression/` and has its own `V2_NO_...` switch (see *Debug switches* in the README).
 
 ### Wrong code fixed
+- **Byte argument cut from a 32-bit value.** `f((unsigned char)(unsigned long)x)` could push four bytes instead of
+  two: the stack was off after the call and the program crashed (`V2_NO_CARG_TRONQUE`).
+- **Narrow value returned by a wider function.** `long f(...) { unsigned char v; if (x) return v; ... }` could return
+  without extending `v`: the upper bits were random (`V2_NO_RETOUR_LARGEUR`).
+- A narrow integer compared with a `long` constant outside its range (`byte <= 0xffffffffUL`) was compared with the
+  constant cut to 16 bits (`V2_NO_CMP_LONG_HORS_PLAGE`).
 - **Comparison of two indexed pointer elements.** `a[i] < b[j]` (also `<=`, `>`, `>=`), where `a` and `b` are pointers
   and the indices are variables, was computed with its two sides swapped: a high-score table was sorted the wrong
   way (`V2_NO_CMP_INDEXES_ORDRE`).

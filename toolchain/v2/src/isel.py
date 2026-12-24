@@ -165,6 +165,7 @@ class InstrSelector:
         self.mod = mod
         self._ca_types = self._reecrire_const_adr_valeurs(fn)
         self._reecrire_div_composee(fn)
+        self._cmp_long_hors_plage()
         self._force_sauve = tuple(force_sauve or ())
         self.cfg = build_cfg(fn)
         self.fl = compute_liveness(fn, self.cfg, mod)
@@ -1203,7 +1204,7 @@ class InstrSelector:
                                  OperandKind.PARAM):
                 return False
             r = self.reg(q.a2)
-            return r in ("HL", "L")
+            return r in ("HL", "L") and not self._rendu_plus_large(q)
 
         def exit_owned_by_guard(fb_bid, cur_bid):
             for pbid in by_bid[fb_bid].pred:
@@ -2958,6 +2959,39 @@ class InstrSelector:
             pointee = self.mod.ptr_types.get(t, t - 16 if 17 <= t <= 25 else t)
             return self._resolve_type(pointee)
         return self._op_type(op)
+
+    def _cmp_long_hors_plage(self):
+        if _genv("V2_NO_CMP_LONG_HORS_PLAGE"):
+            return
+        plage = {2: (-128, 127), 3: (0, 255), 4: (-32768, 32767), 5: (0, 65535), 6: (-32768, 32767), 7: (0, 65535)}
+        inverse = {"<": ">", "<=": ">=", ">": "<", ">=": "<=", "==": "==", "!=": "!="}
+        body = self.fn.body
+        types = {(OperandKind.PARAM, i + 1): p.type_ for i, p in enumerate(self.fn.params)}
+        types.update({(OperandKind.TEMP, i): t for i, t in dict(self.fn.temps).items()})
+        types.update({(OperandKind.LOCAL, l.index): l.type_ for l in self.fn.locals})
+        for k, q in enumerate(body):
+            if not isinstance(q, Quad) or q.op not in inverse or q.a1 is None or q.a2 is None:
+                continue
+            for x, c, op in ((q.a1, q.a2, q.op), (q.a2, q.a1, inverse[q.op])):
+                if c.kind not in (OperandKind.IMM_L, OperandKind.IMM_LU) or not isinstance(c.index, int) \
+                        or x.kind not in (OperandKind.TEMP, OperandKind.LOCAL, OperandKind.PARAM):
+                    continue
+                t = self._resolve_type(types.get((x.kind, x.index)))
+                if t not in plage:
+                    continue
+                lo, hi = plage[t]
+                if c.kind == OperandKind.IMM_L:
+                    v = c.index & 0xFFFFFFFF
+                    v = v - (1 << 32) if v >= (1 << 31) else v
+                else:
+                    if lo < 0:
+                        continue
+                    v = c.index & 0xFFFFFFFF
+                if lo <= v <= hi:
+                    continue
+                vrai = {"<": v > hi, "<=": v > hi, ">": v < lo, ">=": v < lo, "==": False, "!=": True}[op]
+                body[k] = Quad("<=" if vrai else "<", x, x, q.re, q.line)
+                break
 
     def _cmp_signed(self, q: Quad) -> bool:
         for _b, _k in ((q.a1, q.a2), (q.a2, q.a1)):
@@ -24184,10 +24218,45 @@ class InstrSelector:
             if (len(content) == 1 and not branches
                     and isinstance(content[0], Quad)
                     and content[0].op == "="
-                    and content[0].a1.kind == OperandKind.RETREG):
+                    and content[0].a1.kind == OperandKind.RETREG
+                    and not self._rendu_plus_large(content[0])):
                 return content[0].a2
             return None
+
+    def _rendu_plus_large(self, q: Quad) -> bool:
+        if self._coupe("V2_NO_RETOUR_LARGEUR") or q.re is None or q.re.kind != OperandKind.TEMP:
+            return False
+        a, b = self._type_size(self._op_type(q.a2)), self._type_size(self._op_type(q.re))
+        return bool(a and b and a < b)
         return None
+
+    def _pousser_tronque(self, it, xreg: str, off: int) -> bool:
+        a = it.arg
+        w = self._type_size(self._op_type(a))
+        r16 = self._XLOWS.get(xreg)
+        if self._coupe("V2_NO_CARG_TRONQUE") or w not in (1, 2) or off or r16 is None \
+                or a.raw in getattr(self, "_indexed_addr", {}):
+            return False
+        if w == 1:
+            ext = "exts" if self._signed_op(a) else "extz"
+            pos = self._pos_of_item.get(id(it))
+            banc = self._banque_r16(xreg) or r16
+            relu = pos is None or any(
+                (iv := self.fl.intervals.get(v)) is None or iv.start <= pos < iv.end
+                for v, x in list(self._ptr_reg.items()) + list(self.alloc.mapping.items())
+                if x and (self._banque_r16(x) or x) in (banc, r16, xreg))
+            if relu:
+                self._emit(f"push{TAB}{r16}")
+                self._emit(f"{ext}{TAB}{r16}")
+                self._emit(f"ex{TAB}(XSP),{r16}")
+            else:
+                self._emit(f"{ext}{TAB}{r16}")
+                self._emit(f"push{TAB}{r16}")
+        else:
+            self._emit(f"push{TAB}{r16}")
+        self._flags_reg = None
+        self._arg_depth += 2
+        return True
 
     def _taille_param_carg(self, it) -> "int | None":
         c = getattr(self, "_cache_param_carg", None)
@@ -24387,6 +24456,8 @@ class InstrSelector:
             elif a.kind == OperandKind.TEMP and a.raw in self._ptr_reg:
                 xreg = self._ptr_reg[a.raw]
                 off = self._ptr_offset.get(a.raw, 0)
+                if self._pousser_tronque(it, xreg, off):
+                    return
                 _ixa = getattr(self, "_indexed_addr", {}).get(a.raw)
                 if _ixa is None:
                     _src = a.raw
@@ -27624,7 +27695,7 @@ def _redefini_en_ligne_droite(lines, i0, x, voies):
             return False
     return False
 
-def _ecriture_morte(lines):
+def _ecriture_morte(lines, final=False):
     if _genv("V2_NO_ECRITURE_MORTE"):
         return lines
     if any("$" in l.split(";")[0] for l in lines):
@@ -27641,7 +27712,7 @@ def _ecriture_morte(lines):
                         p[0].lower() == "lda" or ops[1] in _NOM_VOIES_296
                         or _SRC_SANS_EFFET_296.fullmatch(ops[1])):
                     x, v = _NOM_VOIES_296[ops[0]]
-                    if (x not in ("XIX", "XIY") or _redefini_en_ligne_droite(out, i + 1, x, v)) \
+                    if (final or x not in ("XIX", "XIY") or _redefini_en_ligne_droite(out, i + 1, x, v)) \
                             and _x_mort_voies(out, i + 1, x, voies0=v):
                         del out[i]
                         change = True
@@ -27651,7 +27722,7 @@ def _ecriture_morte(lines):
             break
     return out
 
-def _regles_superopt(lines):
+def _regles_superopt(lines, final=False):
     if _genv("V2_NO_REGLES_SUPEROPT"):
         return lines
     if any("$" in l.split(";")[0] for l in lines):
@@ -27691,7 +27762,7 @@ def _regles_superopt(lines):
                     if not morts:
                         continue
                     if not _x_mort_voies(out, i + L, X, voies0=morts) or (
-                            X in ("XIX", "XIY") and not _redefini_en_ligne_droite(out, i + L, X, morts)):
+                            not final and X in ("XIX", "XIY") and not _redefini_en_ligne_droite(out, i + L, X, morts)):
                         ok = False
                         break
                 if not ok:
@@ -28486,13 +28557,26 @@ def _select_function_code(fn: Function, mod: Module, _sans_ivsr: bool = False,
         manque = {k: f for k, f in _appels_ixiy_vivants(res[0]).items()
                   if not f <= voulu.get(k, set())}
         if not manque:
-            return _sans_reperes_appel(res)
+            return _sans_reperes_appel(_finale_ixiy(fn, res, voulu))
         for k, f in manque.items():
             voulu[k] = voulu.get(k, set()) | f
         _IXIY_A_SAUVER[fn.name] = {k: set(f) for k, f in voulu.items()}
         res = _select_function_brut(fn, mod, _sans_ivsr, _sans_cse)
     _IXIY_A_SAUVER[fn.name] = "TOUS"
-    return _sans_reperes_appel(_select_function_brut(fn, mod, _sans_ivsr, _sans_cse))
+    return _sans_reperes_appel(_finale_ixiy(fn, _select_function_brut(fn, mod, _sans_ivsr, _sans_cse), None))
+
+def _finale_ixiy(fn, res, voulu):
+    if _genv("V2_NO_FINALE_IXIY"):
+        return res
+    avant = list(res[0])
+    lines = _ecriture_morte(avant, final=True)
+    lines = _regles_superopt(lines, final=True)
+    lines = _ecriture_morte(lines, final=True)
+    if lines == avant:
+        return res
+    if voulu is not None and any(not f <= voulu.get(k, set()) for k, f in _appels_ixiy_vivants(lines).items()):
+        return res
+    return (lines,) + tuple(res[1:])
 
 _REPERE_APPEL = re.compile(r"	;	APPEL\d+$")
 
