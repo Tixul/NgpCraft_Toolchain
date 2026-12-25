@@ -140,6 +140,9 @@ def _canon(op: str) -> str:
     return _REG_CANON_RE.sub(lambda m: m.group(1).upper(), op)
 
 def encode_line(text: str) -> Encoded:
+    e = _encode_base_symbole(text)
+    if e is not None:
+        return e
     e = _encode_abs16_symbole(text)
     if e is None:
         e = _encode_line_brut(text)
@@ -1298,3 +1301,15 @@ def _encode_ext(mn: str, ops: list[str], ext, ext2) -> Encoded:
                               _MD[mn] | ((R16I[ops[0]] << 1) | 1)]))
 
     raise Unsupported(f"registre étendu: {mn} {','.join(ops)}")
+
+_BASE_SYM = re.compile(r'\b(X\w\w)\s*\+\s*(?:\(\s*(_\w+)\s*([+-])\s*(0x[0-9a-fA-F]+|\d+)\s*\)|(_\w+))\s*:\s*16\b')
+
+def _encode_base_symbole(text: str):
+    m = _BASE_SYM.search(text)
+    if m is None:
+        return None
+    e = _encode_line_brut(text[:m.start()] + m.group(1) + "+0x4321" + text[m.end():])
+    if e.data[2:4] != b"\x21\x43" or e.relocs:
+        raise Unsupported(f"(Xr+sym:16) : forme inattendue {text.strip()!r}")
+    k = int(m.group(4), 0) * (1 if m.group(3) == "+" else -1) if m.group(2) else 0
+    return Encoded(e.data[:2] + b"\0\0" + e.data[4:], [Reloc(2, 2, m.group(2) or m.group(5), 'abs16', k)])

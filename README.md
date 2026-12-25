@@ -10,9 +10,9 @@ no Toshiba program is needed.
 >   ROMs, disassembled and put back through them, come out identical byte for byte.
 > - The **C compiler is experimental and under active development.** It follows the vendor
 >   compiler's behaviour closely, and complete games built with it run, but it can still
->   generate **wrong code without any warning** on unusual expressions (on randomly generated
->   test programs, about 80 to 95 % currently match the vendor compiler exactly). Do not rely
->   on it for a release build yet, and please report any difference you find.
+>   generate **wrong code without any warning** on unusual expressions. In the last campaigns, 239
+>   of 242 randomly generated test programs gave the same results as the vendor compiler. Do not
+>   rely on it for a release build yet, and please report any difference you find.
 
 ## Two layers
 
@@ -20,7 +20,7 @@ no Toshiba program is needed.
 
 | Tool | Does | Compatible with |
 |---|---|---|
-| C compiler | C (C89 with the vendor extensions: `__far`, `__near`, `__interrupt`, inline `__asm`) → TLCS-900/H assembly | the vendor `cc900` compiler: same code generation choices, same quirks (see *Things to know*) |
+| C compiler | C (C89 with the vendor extensions: `__far`, `__near`, `__interrupt`, inline `__asm`) → TLCS-900/H assembly | the vendor `cc900` compiler: same behaviour, same quirks (see *Things to know*), with its own optimisations (see *Speed of the generated code*) |
 | Assembler | TLCS-900/H assembly → relocatable object (`.t9obj`) | the `asm900` syntax (sections, `public` / `extern`, TLCS-900/H instructions and addressing modes) |
 | Linker | objects → flat binary, placed by a linker script (`.lcf`) | also reads the vendor `.rel` objects and `.lib` libraries |
 
@@ -117,6 +117,25 @@ changing them:
 The first build of a project is slow (the compiler is written in Python); compiled modules are
 cached, so later builds only recompile what changed.
 
+## Speed of the generated code
+
+Two optimisations are on by default: small functions called from the same file are inlined, and six
+passes clean up the generated assembly of each module. The same C source, built with both compilers
+(vendor compiler at `-O3`), measured in the emulator with the same input:
+
+| Game | CPU cycles per game turn, compared with the vendor compiler |
+|---|---|
+| Falling-block puzzle | −11 % |
+| Shoot 'em up | −13 % |
+| Dungeon crawler | −20 % |
+
+These are three games, not a general rule, and they have not been timed on a console yet.
+
+If a game misbehaves, build it once without each optimisation: it tells you where to look, and it is
+very useful in a bug report. `V2_NO_OPT_MODULE=1` turns the passes off, `V2_NO_INTEGRATION=1` turns
+inlining off (environment variables). Faster code also changes timing: a game that seeds its random
+numbers from the scanline counter will draw other numbers.
+
 ## Debugging at the C source level
 
 ```
@@ -200,7 +219,7 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
 
 The compiler contains many switches named `V2_NO_...` (environment variables). Each one turns off
 one specific fix or optimisation. They exist to locate regressions and are not meant for normal
-use.
+use. The two most useful ones are described in *Speed of the generated code*.
 
 ## Changes
 

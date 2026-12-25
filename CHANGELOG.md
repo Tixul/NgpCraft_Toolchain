@@ -2,11 +2,25 @@
 
 ## Unreleased — 2026-12-25
 
-Compiler fixes found with random test programs and two new generators, and a faster mode 7 inner loop.
+Faster code by default, and compiler fixes found with random test programs and two new generators.
 The assembler, the linker and the library are unchanged. Every fix comes with a small test program in
 `tests/regression/` and has its own `V2_NO_...` switch (see *Debug switches* in the README).
 
+### Speed passes (on by default)
+- After instruction selection, every module now goes through six passes on the generated assembly: arguments that need no
+  widening (`arg8`), arguments passed in registers to `static` functions (`regarg`), values already held in a register
+  (`vn`), stack and return clean-up (`pp`), direct access to RAM tables (`idx16`) and a final peephole (`opt_asm`).
+  Measured in the emulator on three games, per game turn and with the same input: 11 %, 10 % and 12 % fewer cycles than
+  without the passes, and 11 %, 13 % and 20 % fewer than the same source built with the vendor compiler at `-O3`.
+  Not timed on a console yet.
+- `V2_NO_OPT_MODULE=1` turns all of them off; `V2_OPT_MODULE=arg8,vn,opt_asm` runs only the ones listed, in that order.
+- Code size changes, so timing changes: a game that seeds its random numbers from the scanline will draw other numbers.
+
 ### Wrong code fixed
+- **32-bit comparison.** `if (num >= den) num -= den;`, with `num` a `long` and `den` a byte, could overwrite `num` while
+  widening `den` (`V2_NO_CP32_OPERANDE_SURVIT`).
+- **`long` value kept across a call.** In `x ^ (f(...) + g(...))`, with `g` inlined, the value of `g` could stay in a
+  register that the call to `f` is free to overwrite (`V2_NO_SUIVRE_TRAVERSE_APPEL`).
 - **String literals inside functions.** A literal holding a control character, a quote or a backslash (`f("two\n")`)
   was emitted empty or garbled; strings of global variables were right (`V2_NO_CHAINE_LOCALE_MELEE`). A local
   `static const char s[9] = "abc";` was not padded with zeros (`V2_NO_CHAINE_LOCALE_COMPLETEE`).

@@ -7053,6 +7053,8 @@ class InstrSelector:
         iv = self.fl.intervals.get(v)
         if iv is None:
             return False
+        if getattr(iv, "crosses_call", False) and banc != "IZ" and not self._coupe("V2_NO_SUIVRE_TRAVERSE_APPEL"):
+            return False
 
         def _chev(w):
             o = self.fl.intervals.get(w)
@@ -24267,12 +24269,15 @@ class InstrSelector:
                     if _xa2 and _xa2 != a2s and _xa2 != "XWA":
                         a2s = _xa2
                 if a2s in ("WA", "BC", "DE", "HL", "IX", "IY", "IZ"):
+                    def _survit(x):
+                        return not self._coupe("V2_NO_CP32_OPERANDE_SURVIT") and self._operande_survit(self._XLOWS[x], cmp_q)
                     _xs, _abri = "XBC", None
                     if not self._coupe("V2_NO_CP32_ELARGI_LIBRE") \
-                            and self._r16_habite("BC", cmp_q):
+                            and (self._r16_habite("BC", cmp_q) or _survit("XBC") and a2s != "BC"):
                         _xs = next((x for x in ("XDE", "XHL", "XIX", "XIY", "XIZ")
                                     if self._XLOWS[x] != a2s
                                     and not self._r16_habite(self._XLOWS[x], cmp_q)
+                                    and not _survit(x)
                                     and (x not in ("XIX", "XIY", "XIZ")
                                          or self._ixyz_libre(self._XLOWS[x]))),
                                    None)

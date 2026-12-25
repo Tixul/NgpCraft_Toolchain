@@ -364,7 +364,8 @@ def tac_to_asm(tac_text: str, module_name: str) -> str:
     if not os.environ.get("V2_NO_GLOBALES_ABS16_EXTERN"):
         _ram16 += [n for n in dict.fromkeys(_extern_ram) if n not in def_names]
     out = _globales_abs16(out, _ram16)
-    return "\n".join(out) + "\n"
+    import opt_module
+    return opt_module.appliquer("\n".join(out), tac_text) + "\n"
 
 def _type_ram_sur(mod, tid):
     t, vus = tid, set()
