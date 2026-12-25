@@ -401,14 +401,18 @@ def parse_tac(text: str) -> Module:
                     and len(fields) >= 2 and fields[1][:1] in ("c", "s", "l", "r", "Z", "S") \
                     and not os.environ.get("V2_NO_INIT_LOCAL_SYMBOLE"):
                 continue
-            if not head and len(fields) >= 2 and cur_fn is not None                     and cur_fn.static_consts                     and len(fields[1]) >= 2 and fields[1][0] in "ZS"                     and fields[1][1] == '"':
+            if not head and len(fields) >= 2 and cur_fn is not None                     and cur_fn.static_consts                     and len(fields[1]) >= 2 and fields[1][0] in "ZS"                     and (fields[1][1] == '"' or fields[1][1].isdigit()):
                 raw = ",".join(fields[1:])
                 q = raw[1:]
-                if q.startswith('"') and q.endswith('"'):
+                import re as _re
+                _ancien = bool(os.environ.get("V2_NO_CHAINE_LOCALE_MELEE"))
+                if (_ancien and q[:1] == q[-1:] == '"') or not _ancien and _re.fullmatch(r'(?:"[^"]*"|\d+)(?:,(?:"[^"]*"|\d+))*', q):
+                    txt = q[1:-1] if _ancien else "".join(a if n == "" else chr(int(n) & 0xFF)
+                                  for a, n in _re.findall(r'"([^"]*)"|(\d+)', q))
                     sc = cur_fn.static_consts[-1]
-                    sc.str_value = q[1:-1]
+                    sc.str_value = txt
                     sc.str_nul = (fields[1][0] == "Z")
-                    sc.pieces.append((fields[1][0], q[1:-1]))
+                    sc.pieces.append((fields[1][0], txt))
                     continue
             if not head and len(fields) == 2 and cur_fn is not None \
                     and cur_fn.static_consts and fields[1][:1] == "r" \

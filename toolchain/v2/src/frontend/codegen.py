@@ -3213,6 +3213,13 @@ class Codegen:
                 self._lower_stmt(stmt, out, temps)
         return default_label
 
+    def _contient_etiquette(self, n) -> bool:
+        if isinstance(n, Label):
+            return True
+        if isinstance(n, (list, tuple)):
+            return any(self._contient_etiquette(x) for x in n)
+        return isinstance(n, Stmt) and any(self._contient_etiquette(x) for x in vars(n).values())
+
     def _lower_switch(self, s: Switch, out: list[str], temps: list) -> None:
         if not isinstance(s.body, Compound):
             raise CodegenError("switch body must be a compound statement")
@@ -3283,7 +3290,14 @@ class Codegen:
         prev_break = self._break_label
         self._break_label = brk_marker if has_break else None
         out.append(f"JMP,L{l_disp}\n")
+        avant_case: list[Stmt] = []
+        if not _genv("V2_NO_SWITCH_AVANT_CASE"):
+            if any(self._contient_etiquette(x) for x in trailing_stmts):
+                avant_case = trailing_stmts
+            trailing_stmts = []
         try:
+            for stmt in avant_case:
+                self._lower_stmt_preserve_synth(stmt, out, temps)
             for item in items:
                 body_stmts = item[2]
                 body = body_stmts[0] if len(body_stmts) == 1 else Compound(

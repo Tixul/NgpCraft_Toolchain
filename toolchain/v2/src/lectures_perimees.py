@@ -262,6 +262,19 @@ def defini_entier(sel, x, raw):
     return ecrit_par_definition(sel, x, raw) and len(l) > 1 \
         and re.match(rf"(?:0x\w+,)?{x}\b(?!\+)", l[1]) is not None and l[0] in _ECRIT and l[0] not in ("mul", "muls", "div", "divs")
 
+def rendu_entier(sel, x, raw, q):
+    s = sel.__dict__.get("_suivi")
+    if x != "XHL" or s is None or s.ecr.get("XHL") is not None:
+        return False
+    for b in sel.cfg.blocks:
+        k = next((i for i, it in enumerate(b.items) if it is q), None)
+        if k is not None:
+            for it in reversed(b.items[:k]):
+                if hasattr(it, "arg_bytes"):
+                    return getattr(it, "result", None) is not None and it.result.raw == raw
+            return False
+    return False
+
 def reecrit_depuis_definition(sel, r, raw):
     s, iv = sel.__dict__.get("_suivi"), sel.fl.intervals.get(raw)
     x = BANCS.get(r)

@@ -1,12 +1,46 @@
 # Changelog
 
-## Unreleased — 2026-12-23
+## Unreleased — 2026-12-25
 
 Compiler fixes found with random test programs and two new generators, and a faster mode 7 inner loop.
 The assembler, the linker and the library are unchanged. Every fix comes with a small test program in
 `tests/regression/` and has its own `V2_NO_...` switch (see *Debug switches* in the README).
 
 ### Wrong code fixed
+- **String literals inside functions.** A literal holding a control character, a quote or a backslash (`f("two\n")`)
+  was emitted empty or garbled; strings of global variables were right (`V2_NO_CHAINE_LOCALE_MELEE`). A local
+  `static const char s[9] = "abc";` was not padded with zeros (`V2_NO_CHAINE_LOCALE_COMPLETEE`).
+- **`long` result of a call in an expression.** `f32(x) + g8(x)` dropped the upper 16 bits returned by `f32`
+  (`V2_NO_A2_U32_RENDU`).
+- A byte stored into a 16-bit parameter kept on the stack was not extended (`V2_NO_PARAM_ECRIT_OCTET_ETENDU`).
+- Statements placed before the first `case` of a `switch` could be executed (`V2_NO_SWITCH_AVANT_CASE`).
+- **Table lookups at a fixed address, with shifted indices.** `T[((x & 15) << 8) + (y >> 2)]`, where `T` is a constant
+  address, could read the wrong entry when registers were scarce, above all when one lookup is the index of another:
+  one half of the address was overwritten by the other, or read from a register that was never loaded
+  (`V2_NO_SHIFT_CHAINE_...`, `V2_NO_COPIE_...`, `V2_NO_RESULTAT_AILLEURS`, `V2_NO_DESACCORD_MOT`,
+  `V2_NO_DEMENAGE_LOCALE`, `V2_NO_PREUVE_APRES_APPEL`, `V2_NO_LIBRE_VOIT_DETOURNES`, `V2_NO_SCRATCH_CHAINE_PROUVEE`,
+  `V2_NO_TENU_LECTURE_SEULE`, `V2_NO_MAILLON_CHEZ_VIVANT`).
+- The product of two constants is computed on 16 bits, as in the vendor compiler (`V2_NO_PRODUIT16_REPLIE`).
+- **Safety net.** After each operation the compiler now checks that no value still needed was overwritten. If one was,
+  that register assignment is dropped and another one is tried, instead of producing wrong code (`V2_NO_FILET_TENUS`,
+  `V2_NO_REFUS_SANS_ABRI`, `V2_NO_FILET_PROMUS`, `V2_NO_FILET_LOCALES`). It found old bugs in two real games: a local
+  variable destroyed by the widening of a signed byte, and a channel number destroyed by an address in a music player.
+  A very long expression for which no safe assignment exists is now an error (`isel ...`): split the statement.
+- **`wide op= byte_variable`.** `y += w;` with `w` a `signed char` or `unsigned char` variable already in a register added
+  16 bits, of which the upper 8 were never written. Line-drawing code of two games was affected
+  (`V2_NO_COMPOSE_SOURCE_ETROITE`).
+- A local pointer (`p = &g;`) kept in a register could be overwritten by the computation of another address: `*p += w`
+  then wrote elsewhere (`V2_NO_FILET_LOCALES_CHAINE`).
+- `global = value`, with the value on the stack and no free register, could read the neighbouring stack slot
+  (`V2_NO_STORE_GLOBAL_PUSH_COMPTE`).
+- **Unsigned byte divided by a power of two.** `half = d / 2;`, with `d` a byte variable of a `typedef` type and the
+  result on the stack, shifted 16 bits of which the upper 8 were never written: the start value of a line-drawing
+  routine was wrong (`V2_NO_DECALAGE_SPILL_OCTET`).
+- A parameter changed by the function and kept in a register was compared through its original stack slot:
+  `if (b > b)` could be true (`V2_NO_CP_PARAM_PROMU_MODIFIE`).
+- An unsigned byte compared with a constant above 255 kept only the low byte of the constant
+  (`V2_NO_CMP_OCTET_HORS_PLAGE`).
+- A value saved on the stack in one arm of `? :` was restored after the join: crash (`V2_NO_PRECOPIE_PILE_MEME_BLOC`).
 - **Byte argument cut from a 32-bit value.** `f((unsigned char)(unsigned long)x)` could push four bytes instead of
   two: the stack was off after the call and the program crashed (`V2_NO_CARG_TRONQUE`).
 - **Narrow value returned by a wider function.** `long f(...) { unsigned char v; if (x) return v; ... }` could return
@@ -134,6 +168,8 @@ The assembler, the linker and the library are unchanged. Every fix comes with a 
 - A long sum of constants no longer takes exponential time to compile (`V2_NO_MEMO_CONSTANTES`).
 
 ### Faster code
+- **Small functions are inlined** when they are called from the same file and the result is estimated to be faster
+  without growing much; calls inside loops come first (`V2_NO_INTEGRATION=1`, or a list of function names).
 - Mode 7 inner loop: ideas taken from the LLVM backend for the NGPC by Thor (`sodthor/ngpcdev`). Once his fast
   mode 7 scanline builds (see above), its per-pixel cost went from 207 to 126.5 cycles (vendor compiler: 193):
   - `x >> 16` whose upper half is not read afterwards is one move from the upper half of a register
