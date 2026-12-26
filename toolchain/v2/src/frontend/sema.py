@@ -267,7 +267,22 @@ class Sema:
                 return
 
     def _register_tag_if_complete(self, t: Type) -> None:
+        if not os.environ.get("V2_NO_STRUCTURE_LOCALE"):
+            _d = t
+            while isinstance(_d, (ArrayType, PtrType)):
+                _d = _d.element if isinstance(_d, ArrayType) else _d.target
+            if _d is not t and isinstance(_d, (StructType, UnionType)) and _d.tag and _d.fields is not None:
+                t = _d
         self._lier_tag_anticipe(t)
+        if isinstance(t, (StructType, UnionType)) and t.tag and "__L" in t.tag and t.fields is not None:
+            _pile, self.symtab._stack = self.symtab._stack, [self.symtab._global]
+            try:
+                self.symtab.declare_tag(name=t.tag, type=t, line=0, col=0)
+            except SymbolError:
+                pass
+            finally:
+                self.symtab._stack = _pile
+            return
         if isinstance(t, (StructType, UnionType)) and t.tag and t.fields is not None:
             try:
                 self.symtab.declare_tag(name=t.tag, type=t, line=0, col=0)

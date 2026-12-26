@@ -1268,6 +1268,7 @@ def allocate(fn: Function, fl: FunctionLiveness | None = None,
                    if v in fl.intervals and 0 < _local_sz.get(v, 0) <= _borne_adr}
     for _v in _addr_taken:
         alloc.spilled.add(_v)
+    alloc.adresses = frozenset(_addr_taken)
     import os as _os_ag
     _agregats: set = set()
     if mod is not None and not _os_ag.environ.get("V2_NO_AGREGAT_HORS_ALLOC"):

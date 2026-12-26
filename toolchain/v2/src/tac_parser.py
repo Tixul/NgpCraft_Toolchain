@@ -40,6 +40,8 @@ class OperandKind(Enum):
     SYMBOL = "symbol"
     EMPTY = "empty"
 
+_RE_ADR_DECALEE = re.compile(r"(-?\d+)\+(_\w+)")
+
 @dataclass
 class Operand:
     kind: OperandKind
@@ -425,6 +427,9 @@ def parse_tac(text: str) -> Module:
                     and cur_fn is not None and cur_fn.static_consts:
                 try:
                     def _val(t):
+                        _d = _RE_ADR_DECALEE.fullmatch(t)
+                        if _d and fields[1][0] == "l":
+                            return f"{_d.group(2)}{int(_d.group(1)):+d}" if int(_d.group(1)) else _d.group(2)
                         try:
                             return int(t)
                         except ValueError:

@@ -59,6 +59,8 @@ def _usage(code=0):
           "                      default), official (the original kit's c900ml.lib/system.lib\n"
           "                      from the project, its makefile or THOME/LIB) or none;\n"
           "                      also settable with the NGPCRAFT_LIB environment variable\n"
+          "  --lcf FILE          linker file to use instead of the default one (a project that\n"
+          "                      declares its own sections or symbols in its ngpc.lcf needs it)\n"
           "  VAR=value           makefile variable override (e.g. SYSTEM_LIB=C:/libs/system.lib)\n"
           "  --version           print the version")
     sys.exit(code)
@@ -99,6 +101,7 @@ def build(argv):
     jobs = None
     debug = False
     overrides = []
+    lcf = None
     lib_choice = os.environ.get("NGPCRAFT_LIB") or "ngpcraft"
     it = iter(argv)
     for a in it:
@@ -112,6 +115,8 @@ def build(argv):
             jobs = int(next(it, "0"))
         elif a == "--lib":
             lib_choice = next(it, "")
+        elif a == "--lcf":
+            lcf = next(it, "")
         elif a in ("-h", "--help"):
             _usage(0)
         elif "=" in a and not a.startswith("-"):
@@ -127,6 +132,10 @@ def build(argv):
     if lib_choice not in ("ngpcraft", "official", "none"):
         print(f"ngpcraft: --lib {lib_choice}: expected ngpcraft, official or none")
         return 2
+    lcf = os.path.abspath(lcf) if lcf else os.path.join(TOOLS, "ngpc.lcf")
+    if not os.path.isfile(lcf):
+        print(f"ngpcraft: linker file not found: {lcf}")
+        return 1
     proj = os.path.abspath(proj)
     if not os.path.isdir(proj):
         print(f"ngpcraft: no such folder: {proj}")
@@ -229,7 +238,7 @@ def build(argv):
     for stale in (out_dbg_work, out_dbg):
         if os.path.exists(stale):
             os.remove(stale)
-    if not t900ld.link(libs + objs, os.path.join(TOOLS, "ngpc.lcf"), out_bin, out_map) \
+    if not t900ld.link(libs + objs, lcf, out_bin, out_map) \
             or not os.path.exists(out_bin):
         print("ngpcraft: link failed")
         return 2

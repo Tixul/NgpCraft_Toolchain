@@ -1,0 +1,30 @@
+#include "game.h"
+unsigned long fz_res[48];
+unsigned long fz_emp[48];
+unsigned char fz_fait;
+typedef unsigned char u8; typedef unsigned short u16; typedef unsigned long u32; typedef signed char s8; typedef short s16; typedef long s32;
+static u32 E[4]; static u32 G[4]; static u16 U[4]; static u8 C[4]; static s8 S[4]; static u32 R;
+static u32 f1(void) { u8 k; u16 x[3]; u32 v; __asm("nop"); for (k = 0; k < 3; k++) x[k] = U[k]; v = x[1] * 3; return v ^ R; }
+static u32 f2(u16 *x) { u32 v; __asm("nop"); v = x[1] * 3; return v ^ R; }
+static u32 f3(void) { u32 v; __asm("nop"); v = U[1] * U[2]; return v ^ R; }
+static u32 f4(void) { u8 k; u16 x[3]; u32 v; __asm("nop"); for (k = 0; k < 3; k++) x[k] = U[k]; v = x[1] * x[2]; return v ^ R; }
+void ngc_game_init(void)
+{
+    u8 j; u8 k;
+    fz_fait = 0;
+    for (j = 0; j < 12; j++) {
+        for (k = 0; k < 4; k++) { E[k] = 0x12345678ul * (u32)(j + 1) + (u32)k * 0x01010101ul; U[k] = (u16)((u16)(j + 3) * 5077 + (u16)k * 911); C[k] = (u8)(j * 21 + k); S[k] = (s8)(j * 21 + k); R = 0x00010001ul; }
+        fz_res[j * 4 + 0] = (u32)f1();
+        fz_res[j * 4 + 1] = (u32)f2(U);
+        fz_res[j * 4 + 2] = (u32)f3();
+        fz_res[j * 4 + 3] = (u32)f4();
+        fz_emp[j * 4 + 0] = 0;
+        fz_emp[j * 4 + 1] = 0;
+        fz_emp[j * 4 + 2] = 0;
+        fz_emp[j * 4 + 3] = 0;
+    }
+    fz_fait = 0x5A;
+}
+void ngc_game_tick(void)
+{
+}

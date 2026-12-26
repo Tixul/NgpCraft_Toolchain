@@ -1,8 +1,102 @@
 # Changelog
 
-## Unreleased — 2026-12-26
+## Unreleased — 2026-12-26, second update
 
-**Update if you use the first 2026-12-25 version.** It can read the wrong entry of a table when the index is a byte
+**Update: this version fixes silent errors in ordinary C**, most of them in structures, unions and pointers. They were found by
+running about 20,000 small functions (every operator, type and kind of variable, calls, pointers, loops, `switch`) and comparing
+each result with the vendor compiler. The differences that remain are cases where the vendor compiler cuts a result or
+contradicts itself (`r * 5 + (n - 7)`, with a byte `n`, is computed on 8 bits, except in some loops). The fixes have test
+programs in `tests/regression/`.
+
+### Wrong code fixed: structures and unions
+- **A structure type declared inside a function** (`struct { u8 a; u16 b; } z;`) got no room on the stack: writing to it could
+  overwrite the return address (`V2_NO_STRUCTURE_LOCALE`).
+- **`(*p).field`** used the first bytes of the structure as an address. `p->field` was correct (`V2_NO_BASE_AGREGAT`).
+- `f(x).field`, when `f` returns a structure of 4 bytes or less (`V2_NO_BASE_AGREGAT`); `z = c ? a : *p` on structures copied
+  2 bytes only (`V2_NO_TERNAIRE_STRUCTURE`).
+- `a.next->value`, with `a` a local structure, read through a register that was never loaded
+  (`V2_NO_POINTEUR_DE_CADRE_CHAINE`).
+- **Bit-fields of a local structure** were read and written as whole bytes (`V2_NO_CHAMP_DE_BITS_CADRE`).
+- **Initialised unions and bit-fields** (`union U u = { 5 };`) were laid out wrongly in the data (`V2_NO_INIT_UNION`,
+  `V2_NO_INIT_CHAMPS_DE_BITS`).
+
+### Wrong code fixed: pointers and arrays
+- **A pointer that moves between two accesses**: after `p[-1]`, then `--p` or `p = other`, the next access could still use the old
+  address. Local and global pointers (`V2_NO_BASE_VALEUR_COMPOSEE`, `V2_NO_BASE_GLOBALE_REAFFECTEE`).
+- Local arrays with two dimensions or more: `p = m[i]` forgot the index, and `s.m[a][b][c]` could forget the first one (`V2_NO_CADRE_INDEXE_VALEUR`).
+- `p = c ? &local : &other` always gave the address of the local variable (`V2_NO_JONCTION_ADRESSE_CADRE`).
+- `p - tab`, `p == tab`, `p < tab + 3`, with a local `tab`, compared with an unloaded register (`V2_NO_ADRESSE_CADRE_CHARGEE`).
+- A constant offset could be added twice when an address was copied (`V2_NO_DECALAGE_DANS_REG`).
+
+### Wrong code fixed: arithmetic and calls
+- **`x /= 7` and `x %= 7`** on a local `unsigned char`, on a signed local or on a 32-bit local (`V2_NO_DIV_COMPOSEE_SIGNEE`).
+- `byte /= long_value` cut the divisor to 8 bits first (`V2_NO_DIV_COMPOSEE_LARGE`).
+- Two byte factors of a product could be given the same register, which computed `b * b`
+  (`V2_NO_MUL_ELARGI_FACTEURS_MEME_REG`).
+- **Machine code called at an offset**, `((void (*)(void))(&zone + 3))()`: the call went through a register that was never loaded
+  (`V2_NO_APPEL_CIBLE_CONNUE`).
+- **A local variable read after a large `switch`** could be destroyed by a function call made inside or before that `switch`, and
+  its initialisation removed (`V2_NO_VIVACITE_SAUT_TABLE`).
+- **`byte & -5L`, `byte | ~5L`, `byte | -5u`** were computed on 8 bits (`V2_NO_CST_SUFFIXE_LARGE`).
+- **`r16 = obj->a * 5`** (a byte field, table entry or pointed byte times a constant, stored in a 16-bit variable, field or
+  table): the product was cut to 8 bits. cc900 keeps 16 bits, and now so does this compiler (`V2_NO_PRODUIT_OCTET_DEREF_RANGE`,
+  `V2_NO_PRODUIT_OCTETS_CADRE`). Same fault in `c ? word : byte * 5` (`V2_NO_TERNAIRE_TEMP_MOT`).
+- **`(c ? a : b) + (u32)z.d`**: a signed 8/16-bit field of a local structure or table lost its sign once widened to 32 bits after a
+  `? :`; an unsigned one gained a sign (`V2_NO_SIGNE_SOURCE_ETROITE`).
+- **Nested `? :` with 32-bit values**: in `a ? (b ? 0 : 0xdeadbeefUL) : 5`, the `5` could be lost (`V2_NO_ABRI_ALLOC_UN_BRAS_MULTI`).
+- **A `u8` parameter used in a loop** could be lost when the compiler kept it in register C and the loop needed that register
+  (`V2_NO_HOIST_BOUCLE`).
+- **`r * 2 + (word ^ byte)`** (also `&` and `|`): inside a larger expression, the byte was not widened, so its upper half was
+  whatever the register held, and a `(signed char)` lost its sign (`V2_NO_PREALLOUE_LOGIQUE_OCTET`, `V2_NO_ALU_DEREF_A2_OCTET`,
+  `V2_NO_ALU_MEM_OCTET_ADRESSE`).
+- **`r * 9 + (value32 | word)`** (also `&` and `^`) could read four bytes of the 16-bit value
+  (`V2_NO_PREALLOUE_LOGIQUE_MOT`).
+- **`r * 9 + (word * 3 + value32)`**: the 16-bit product was added with a random upper half (`V2_NO_PREALLOUE_ENFANT_MOT`).
+- **Crash**: `a[n] | b[n]` in a function that uses all its registers could leave the stack shifted (`V2_NO_DEUX_BASES_SAUVEES`).
+- `r * 5 + (table32[n] - x)`, on 32 bits in a double loop, could add 16 bits only (`V2_NO_A2_U32_DEFINI_MAILLON`).
+- **`word ^ table_of_bytes[i]`** (also `+ - & |`), with the 16-bit value on the left, could read two bytes of the table
+  (`V2_NO_BINOP_DEREF_SOURCE_OCTET`). In `(u8)(j + i) ^ word_table[n]`, the upper half of the result could be left over from
+  another value (`V2_NO_BINOP_DEREF_A1_OCTET`).
+- **Inside loops with `? :` and 32-bit values**: a value could be moved in one branch only (`V2_NO_ABRI_XWA_JONCTION_MORTE`), or
+  destroyed by the next comparison (`V2_NO_CP_ABRI_PILE`). `x & x` and `x | x` on 32 bits could leave their result in
+  the wrong register (`V2_NO_PLI_ET_OU_DEST`).
+- `get_function(i)(3)`: the arguments of the two calls were mixed up (`V2_NO_APPELE_APPEL_DABORD`, `V2_NO_APPEL_CIBLE_CONNUE`).
+
+### Accepted now, refused before
+- Functions with a local structure and several 32-bit products, or nested `? :` with 32-bit values, that stopped with a
+  `filet` error (`V2_NO_FILET_SANS_AGREGAT`, `V2_NO_REPLI_BANC_INTERDIT`).
+- `r ^= (c ? global : x)`, on 32 bits, inside a loop (`V2_NO_COMPOSE_CHAINE_32`).
+- Function-local `static` structures, unions, pointers and tables of strings or function pointers, with their initialisers.
+- `(u16)(1.5 * 256)` as a constant, `(c ? x : y).field`, `(*(p + i)).field`, and a function that returns a function pointer
+  without a `typedef`.
+- `ngpcraft build --lcf FILE` links with your own linker file, for projects that declare their own sections.
+
+### Wrong code fixed: local variables of mixed widths
+- **Local structures and arrays with 32-bit values.** With `s` or `x` declared inside the function, `R = s.byte + s.dword`,
+  `x[1] + 3`, `x[1] ^ b` and `x[1] &= 3` could be computed on 16 bits (`V2_NO_CADRE_ALU32`), `x[1] << 7` read 16 bits of 32
+  (`V2_NO_DECALAGE_CADRE_32`), a copy between two elements of different widths moved the wrong number of bytes
+  (`V2_NO_CADRE_COPIE_LARGEUR`), and a byte stored into a 16- or 32-bit element left the rest of the element unset
+  (`V2_NO_CADRE_OCTET_ELARGI`). Checked against the vendor compiler on 256 combinations of field widths and operators.
+- `-x[1]` and `~x[1]` on a local array were refused with an error (`V2_NO_CADRE_UNAIRE`).
+- **`signed char` and a constant from 128 to 255** that has a cast or comes from an `enum`: in `(short)152 + d`, `d` was read as
+  unsigned and -1 became 255 (`V2_NO_CST_LARGE_S8`).
+- `unsigned long v = a * b;`, with 16-bit `a` and `b` and a local `v`, lost the upper 16 bits of the product. The vendor compiler
+  keeps them (`V2_NO_PRODUIT16_LOCALE`).
+- A local variable whose address is taken could be kept in a register: `*q` then read a stack slot that was never written
+  (`V2_NO_COLORIAGE_ADRESSE`).
+- **Addresses reused inside a loop.** The address of `array[i]`, used for several members, could be read from a register that
+  no longer held it (`V2_NO_COPIE_MUETTE_NOTEE`, `V2_NO_TEMP_DE_CHAINE_RELU`).
+- **Subtracting a table entry.** In `t[(a - b[i]) & 3]`, the byte read from `b` and the copy of `a` could be given the same
+  register, which computed `a - a` (`V2_NO_DETOUR_WA_HABITE`).
+- `s[u & 7].n += w; s[u & 7].n = g[0];`, with a structure of 10 bytes, could write to another place in memory.
+- In very long expressions, a value kept only in its own register could be overwritten by an address (`V2_NO_FILET_RENDUS`).
+
+### Known, not fixed yet
+- A few very long functions are refused with an error (`isel ...: filet`): split the statement. No wrong code is produced.
+
+## 2026-12-26, first update
+
+**Update if you use the 2026-12-25 version.** It can read the wrong entry of a table when the index is a byte
 expression. Nine test programs were added to `tests/regression/`, one for each compiler fix below except the last one,
 which was never reproduced from plain C. The linker fix needs two files and has no program there.
 
@@ -25,14 +119,6 @@ which was never reproduced from plain C. The linker fix needs two files and has 
   (`V2_NO_COPIE_MEM_PUSH_COMPTE`).
 - A value computed outside its usual register could be overwritten by an address (`V2_NO_X_VIE_DETOUR`).
 - A branch could be laid out as a jump to the very next block (`V2_NO_SAUT_SUR_SA_CHUTE`).
-
-### Known, not fixed yet
-- In 3 of the last 66 random programs, the address of `array[i]`, reused for several members inside a loop, is read from a
-  register that no longer holds it. Not seen in a real program so far.
-- Local arrays and structures of 32-bit values: with a constant index, `x[1] + 3`, `x[1] ^ b` or `x[1] &= 3` can be
-  computed on 16 bits only. `-x[1]` and `~x[1]` on a local array are refused with an error.
-- A `signed char` added to or compared with a constant from 128 to 255 that has a cast or comes from an `enum`
-  (`(short)152 + d`) can be read as unsigned: -1 becomes 255. Store the value in a `short` first.
 
 ## 2026-12-25, first update
 

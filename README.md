@@ -10,8 +10,9 @@ no Toshiba program is needed.
 >   ROMs, disassembled and put back through them, come out identical byte for byte.
 > - The **C compiler is experimental and under active development.** It follows the vendor
 >   compiler's behaviour closely, and complete games built with it run, but it can still
->   generate **wrong code without any warning** on unusual expressions. In the last campaigns, 300
->   of 306 randomly generated test programs gave the same results as the vendor compiler. Do not
+>   generate **wrong code without any warning** on unusual expressions. In the last campaign, 300
+>   randomly generated test programs out of 300 gave the same results as the vendor compiler, but a
+>   systematic test of small functions still found faults in ordinary C, now fixed. Do not
 >   rely on it for a release build yet, and please report any difference you find.
 
 ## Two layers
@@ -112,6 +113,7 @@ changing them:
 | `-j N` | Number of parallel compile processes. |
 | `-g` | Also write `<ROM>.ngdbg` (source lines and function names) for a debugger. The ROM is identical with or without it. |
 | `--lib ngpcraft\|official\|none` | Library linked last: NgpCraft's free library (default), the original kit's `c900ml.lib`/`system.lib`, or none. Default also set by the `NGPCRAFT_LIB` environment variable. |
+| `--lcf FILE` | Link with your own linker file instead of the default one. Needed when the project's `ngpc.lcf` declares its own sections or symbols. |
 | `VAR=value` | Override a makefile variable, e.g. `SYSTEM_LIB=path/to/system.lib`. |
 
 The first build of a project is slow (the compiler is written in Python); compiled modules are
@@ -125,11 +127,13 @@ passes clean up the generated assembly of each module. The same C source, built 
 
 | Game | CPU cycles per game turn, compared with the vendor compiler |
 |---|---|
-| Falling-block puzzle | −11 % |
-| Shoot 'em up | −13 % |
-| Dungeon crawler | −20 % |
+| Falling-block puzzle | −14 % |
+| Dungeon crawler | −12 % |
+| Shoot 'em up | −9 % |
+| Action platformer (large game, already tuned by hand) | −5 % |
 
-These are three games, not a general rule, and they have not been timed on a console yet.
+Averages over 840 game turns (1,080 for the platformer), waiting time excluded. These are four games, not a general
+rule, and they have not been timed on a console yet. A given function can still be slower than the vendor compiler's.
 
 If a game misbehaves, build it once without each optimisation: it tells you where to look, and it is
 very useful in a bug report. `V2_NO_OPT_MODULE=1` turns the passes off, `V2_NO_INTEGRATION=1` turns
@@ -191,6 +195,8 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
   library itself.
 - Static variables are **not** cleared at start-up on the real console: initialise them in
   your code.
+- A few very long functions stop the build with an error that mentions `filet`: the compiler ran out of
+  registers. No wrong code is produced; split the longest statement into two.
 - The **watchdog** must be written regularly (`0x4E` to `0x006F`, usually in the vertical blank
   interrupt), otherwise the console resets.
 
