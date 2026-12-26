@@ -1334,7 +1334,8 @@ class InstrSelector:
                         nxt = fb
                     elif fb is not None and fb in by_bid \
                             and is_jmp_only(by_bid[fb]) \
-                            and taken is not None and taken not in done:
+                            and taken is not None and taken not in done \
+                            and (taken != fb or self._coupe("V2_NO_SAUT_SUR_SA_CHUTE")):
                         jt_lbl = last_branch(by_bid[fb]).target
                         self._inverted[bid] = jt_lbl
                         self._absorbed.add(fb)
@@ -1425,6 +1426,8 @@ class InstrSelector:
                     if b.label is None:
                         continue
                     if not all(isinstance(it, FuncEnd) for it in b.items):
+                        continue
+                    if not b.items and b.falls_through and not self._coupe("V2_NO_EXIT_BLOC_VIDE"):
                         continue
                     has_ft_pred = False
                     _preds_b = list(b.pred)
@@ -10430,6 +10433,16 @@ class InstrSelector:
                 _ft = bb.bid + 1
                 _nxt = layout[i + 1].bid if i + 1 < len(layout) else None
                 _in_layout = {b.bid for b in layout}
+                _tours = 0
+                while _ft not in _in_layout and _tours < 50 and not self._coupe("V2_NO_CHUTE_ALIAS_VIDE"):
+                    _bf = next((b for b in self.cfg.blocks if b.bid == _ft), None)
+                    if _bf is None or _bf.items or _bf.label not in self._exit_redirect:
+                        break
+                    _cib = self._exit_redirect[_bf.label]
+                    _bc = next((b for b in self.cfg.blocks if b.label == _cib), None)
+                    if _bc is None:
+                        break
+                    _ft, _tours = _bc.bid, _tours + 1
                 if _ft != _nxt and _ft in _in_layout:
                     _lbl = next((b.label for b in self.cfg.blocks
                                  if b.bid == _ft), None)
@@ -15818,9 +15831,13 @@ class InstrSelector:
                     self._deref_addr(q.a2.base).strip("()"), sz, q)
                 return
             spill_x = None
+            _dp303 = 0
             if self._scratch_hosts_live_vreg(w, q):
                 spill_x = self._X_OF.get(w, "X" + w)
                 self._emit(f"push{TAB}{spill_x}")
+                if not self._coupe("V2_NO_COPIE_MEM_PUSH_COMPTE"):
+                    _dp303 = 4
+                    self._arg_depth += 4
             if sz >= 4:
                 r = self._X_OF.get(w, "X" + w)
             elif sz >= 2:
@@ -15869,6 +15886,7 @@ class InstrSelector:
                 _rr = self._X_OF[_rr]
             if _rr is not None and _rr != r:
                 self._ld_ajuste(_rr, r, False)
+            self._arg_depth -= _dp303
             if spill_x is not None:
                 self._emit(f"pop{TAB}{spill_x}")
             self._flags_reg = None
@@ -16487,7 +16505,8 @@ class InstrSelector:
                     _t0 = getattr(self, "_tick_def", {}).get(q.a2.raw)
                     if _r16 and _r16 != self._XLOWS[xreg] and _t0 is not None \
                             and _r16 in ("WA", "BC", "DE", "HL", "IX", "IY", "IZ") \
-                            and self._x_ecrit.get(xreg, 0) <= _t0 \
+                            and (self._x_ecrit if self._coupe("V2_NO_ELARGIE_DEST_SEULE")
+                                 else self.__dict__.get("_x_ecrit_alu", {})).get(xreg, 0) <= _t0 \
                             and getattr(self, "_x_dest_ecrit", {}).get("X" + _r16, 0) > _t0:
                         self._emit(f"ld{TAB}{self._XLOWS[xreg]},{_r16}")
                 if (self._type_size(self._op_type(q.a2)) or 2) == 1 \
@@ -20450,6 +20469,15 @@ class InstrSelector:
                     m2 = self._mem_or_reg(q.a2, byte)
                 except Exception:
                     m2 = None
+                if m2 is not None and not byte and m2.startswith("(XSP") \
+                        and (self._type_size(self._op_type(q.a2)) or 2) == 1 \
+                        and not self._coupe("V2_NO_ALU_CASE_OCTET"):
+                    _s2 = self._safe_scratch(evite=(target, self._XLOWS.get(target, target)), q=q)
+                    if _s2 in (None, target) or _s2 not in self._BYTE_REG:
+                        raise SelectError(f"octet en case sans registre libre : {q!r}")
+                    self._emit(f"ld{TAB}{self._BYTE_REG[_s2]},{m2}")
+                    self._emit(f"{'exts' if self._signed_op(q.a2) else 'extz'}{TAB}{_s2}")
+                    m2 = _s2
                 if m2 is not None and m2 != target:
                     self._emit(f"{_ALU_REG[q.op]}{TAB}{target},{m2}")
                     self._flags_reg = None
@@ -23557,6 +23585,8 @@ class InstrSelector:
         if pos is None or iv is None:
             return None
         lies = {o.raw for o in (q.a1, q.a2, q.re) if o is not None}
+        if not self._coupe("V2_NO_X_VIE_DETOUR"):
+            exclus = set(exclus) | self._bancs_detournes(q, pos)
         for x, lo in (("XDE", "DE"), ("XHL", "HL"), ("XBC", "BC"),
                       ("XIX", "IX"), ("XIY", "IY"), ("XIZ", "IZ")):
             if lo in exclus or lo in (iv.forbidden or ()):
@@ -25940,8 +25970,10 @@ def _locale_constante(fn: Function, mod: Module = None) -> Function:
            OperandKind.IMM_L)
     corps = list(fn.body)
 
+    _noms = ("a1", "a2", "re", "cond") + (() if _genv("V2_NO_LOCALE_CONSTANTE_ARG") else ("arg", "callee", "result"))
+
     def _ops(it):
-        for nom in ("a1", "a2", "re", "cond"):
+        for nom in _noms:
             o = getattr(it, nom, None)
             while isinstance(o, Operand):
                 yield nom, o
@@ -28059,6 +28091,8 @@ def _case_deja_en_registre(lines):
                 j += 1
                 continue
             if m2 is None:
+                break
+            if any(re.search(r"\(-X|\+[:)]", o) and toks(o) & fam for o in o2) and not _genv("V2_NO_CASE_POST_INC"):
                 break
             if m2 == "ld" and len(o2) == 2 and o2[1] == adr and o2[0] in _X_DE_R and _largeur_r(o2[0]) == _largeur_r(r):
                 ind = lines[j][:len(lines[j]) - len(lines[j].lstrip())] or "\t"

@@ -4851,6 +4851,9 @@ class Codegen:
                     and not _genv("V2_NO_PLIE_CHAR_THC1"):
                 _t = self._const_typee(e)
                 return _t[0] if _t is not None else None
+            if e.op in ("/", "%") and not _genv("V2_NO_PLIE_CHAR_THC1") and not _genv("V2_NO_DIVISION_CST_TRONQUEE"):
+                _t = self._const_typee(e)
+                return _t[0] if _t is not None else None
             left = self._const_int_value(e.left)
             right = self._const_int_value(e.right)
             if left is None or right is None:
@@ -4862,6 +4865,10 @@ class Codegen:
                     return left - right
                 if e.op == "*":
                     return left * right
+                if e.op in ("/", "%") and not _genv("V2_NO_DIVISION_CST_TRONQUEE"):
+                    _q = abs(left) // abs(right)
+                    _q = -_q if (left < 0) != (right < 0) else _q
+                    return _q if e.op == "/" else left - _q * right
                 if e.op == "/":
                     return left // right
                 if e.op == "%":
@@ -5008,6 +5015,28 @@ class Codegen:
             if g[1] != "int" and d[1] != "int":
                 return (v, "u8" if "u8" in (g[1], d[1]) else "s8", False)
             return (_en16(v), "int", False)
+        if isinstance(e, BinaryOp) and e.op in ("/", "%") and not _genv("V2_NO_DIVISION_CST_TRONQUEE"):
+            g, d = self._const_typee(e.left), self._const_typee(e.right)
+            if g is None or d is None:
+                return None
+            a, b, _t = g[0], d[0], "int"
+            if g[1] != "int" and d[1] != "int":
+                _t = "u8" if "u8" in (g[1], d[1]) else "s8"
+                a, b = (((x + 0x8000) & 0xFFFF) - 0x8000 for x in (a, b))
+                if _t == "u8":
+                    a, b = (a & 0xFF if g[1] == "s8" else a), (b & 0xFF if d[1] == "s8" else b)
+                    if e.op == "%":
+                        a, b = a & 0xFFFFFFFF, b & 0xFFFFFFFF
+            else:
+                _te = self._expr_type(e)
+                if isinstance(_te, IntType) and not _te.signed and _te.nbytes >= 2:
+                    _m = (1 << (8 * _te.nbytes)) - 1
+                    a, b = a & _m, b & _m
+            if b == 0:
+                return None
+            q = abs(a) // abs(b)
+            q = -q if (a < 0) != (b < 0) else q
+            return (q if e.op == "/" else (a - q * b) & 0xFF if _t == "u8" else a - q * b, _t, False)
         v = self._const_int_value(e)
         return None if v is None else (v, "int", False)
 

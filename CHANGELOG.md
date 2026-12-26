@@ -1,6 +1,40 @@
 # Changelog
 
-## Unreleased — 2026-12-25
+## Unreleased — 2026-12-26
+
+**Update if you use the first 2026-12-25 version.** It can read the wrong entry of a table when the index is a byte
+expression. Nine test programs were added to `tests/regression/`, one for each compiler fix below except the last one,
+which was never reproduced from plain C. The linker fix needs two files and has no program there.
+
+### Wrong code fixed
+- **Table index computed on a byte.** `tab[(u8)((k << 1) | (g & 1u))]` could use only `g & 1u` as the index. Found in a real
+  game, whose language screen was unreadable (`V2_NO_ELARGIE_DEST_SEULE`).
+- **Constant local pointer passed to a function.** With `u8 *p = (u8 *)0x9800;` and then `f(p, ...)`, `p` could be passed
+  without ever being loaded, and the stack stayed shifted after the call. A real game froze (`V2_NO_LOCALE_CONSTANTE_ARG`).
+- **Linker: `static` names.** When one file had `static u8 list[]` and another a global `list`, references in the first file
+  were linked to the global. A name defined in the file itself now comes first.
+- **Division and remainder of negative constants.** `(short)(-254) / 60` was folded to -5 and `(short)(-254) % 64` to 2,
+  instead of -4 and -62. Constant operands are now converted and truncated as the vendor compiler does, checked on 448
+  expressions (`V2_NO_DIVISION_CST_TRONQUEE`).
+- **Early return.** In `if (!f(v)) { if (3 >= 4) return x; } rest`, the function could return without running `rest`
+  (`V2_NO_EXIT_BLOC_VIDE`).
+- **End of function.** When the last block was empty, execution could fall into the next function (`V2_NO_CHUTE_ALIAS_VIDE`).
+- `b & i`, with `i` a byte kept on the stack, read 16 bits (`V2_NO_ALU_CASE_OCTET`).
+- A value was still taken from a pointer register after `*p++` had changed it (`V2_NO_CASE_POST_INC`).
+- Memory-to-memory copy under register pressure: the source pointer was reloaded from the wrong stack offset
+  (`V2_NO_COPIE_MEM_PUSH_COMPTE`).
+- A value computed outside its usual register could be overwritten by an address (`V2_NO_X_VIE_DETOUR`).
+- A branch could be laid out as a jump to the very next block (`V2_NO_SAUT_SUR_SA_CHUTE`).
+
+### Known, not fixed yet
+- In 3 of the last 66 random programs, the address of `array[i]`, reused for several members inside a loop, is read from a
+  register that no longer holds it. Not seen in a real program so far.
+- Local arrays and structures of 32-bit values: with a constant index, `x[1] + 3`, `x[1] ^ b` or `x[1] &= 3` can be
+  computed on 16 bits only. `-x[1]` and `~x[1]` on a local array are refused with an error.
+- A `signed char` added to or compared with a constant from 128 to 255 that has a cast or comes from an `enum`
+  (`(short)152 + d`) can be read as unsigned: -1 becomes 255. Store the value in a `short` first.
+
+## 2026-12-25, first update
 
 Faster code by default, and compiler fixes found with random test programs and two new generators.
 The assembler, the linker and the library are unchanged. Every fix comes with a small test program in

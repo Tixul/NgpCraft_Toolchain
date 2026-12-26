@@ -10,8 +10,8 @@ no Toshiba program is needed.
 >   ROMs, disassembled and put back through them, come out identical byte for byte.
 > - The **C compiler is experimental and under active development.** It follows the vendor
 >   compiler's behaviour closely, and complete games built with it run, but it can still
->   generate **wrong code without any warning** on unusual expressions. In the last campaigns, 239
->   of 242 randomly generated test programs gave the same results as the vendor compiler. Do not
+>   generate **wrong code without any warning** on unusual expressions. In the last campaigns, 300
+>   of 306 randomly generated test programs gave the same results as the vendor compiler. Do not
 >   rely on it for a release build yet, and please report any difference you find.
 
 ## Two layers

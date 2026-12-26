@@ -330,6 +330,10 @@ class Sema:
             b = self._const_eval(e.right)
             if a is None or b is None:
                 return None
+            if e.op in ("/", "%") and b and not os.environ.get("V2_NO_DIVISION_CST_TRONQUEE"):
+                _q = abs(a) // abs(b)
+                _q = -_q if (a < 0) != (b < 0) else _q
+                return _q if e.op == "/" else a - _q * b
             try:
                 return {
                     "+": lambda: a + b, "-": lambda: a - b, "*": lambda: a * b,
