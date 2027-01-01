@@ -20,6 +20,9 @@ class PPError(Exception):
         self.file = file
         self.line = line
 
+    def __reduce__(self):
+        return type(self), (self.msg, self.file, self.line)
+
 @dataclass
 class CondFrame:
     active: bool

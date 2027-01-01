@@ -46,6 +46,10 @@ class LexError(Exception):
         super().__init__(f"{msg} at {line}:{col}")
         self.line = line
         self.col = col
+        self.msg = msg
+
+    def __reduce__(self):
+        return type(self), (self.msg, self.line, self.col)
 
 _OP_2CHAR = {
     "<<": TokenId.OP_LSHIFT,

@@ -1,5 +1,61 @@
 # Changelog
 
+## Unreleased — 2027-01-01
+
+**Update: this version fixes silent errors in ordinary C**, mostly rows of two-dimensional arrays, addresses of local variables
+and `!`, `&&`, `||` inside a calculation. Nearly all of them are in the 2026-12-26 version. The generated code is also faster.
+Please read *Known, not fixed yet* below: some silent errors remain.
+
+### Speed
+- Two new sets of optimisations, on by default. Compared with the vendor compiler at `-O3`, in the emulator, per game turn:
+  20 %, 21 % and 23 % fewer cycles on three games (16 %, 14 % and 16 % with the previous version, measured the same way), and
+  about 10 % on a large platformer already tuned by hand (6 % before). Not timed on a console yet.
+- On the generated assembly: loop invariants, constants kept in registers, loop counters, byte writes merged into words.
+  On the program itself: large `static` functions called once are inlined, divisions by constants, pointers to objects.
+- If an optimisation of the final assembly produces an instruction that does not exist, the original assembly is kept and a
+  warning is printed (`V2_NO_FILET_CODAGE`).
+- **Compiling takes about 1.9 times as long** when the cache is empty.
+
+### Wrong code fixed: arrays and pointers
+- **Rows of two-dimensional arrays**: `t[k] + 1`, `*(t + k)`, and `*p` with `p` a pointer to a row. The same for an array at
+  a fixed address, `(*(u8 (*)[4])0x7F78)`, used without an index (`V2_NO_LIGNE_PLUS_INT`, `V2_NO_LIGNE_DEREF`).
+- **The address of a local variable stored in memory** could be stored on 16 bits (`V2_NO_ADRESSE_CADRE_RANGEE`).
+- `q = &t[i]; q += k; q->b` could still use the old `q` (`V2_NO_LOCALE_CHAINE_PERIME`).
+- A pointer minus an index, and `c ? &a : &b` (`V2_NO_PTR_VAR_MOINS_INDEX`, `V2_NO_TERNAIRE_BRAS_ADRESSE`).
+- Pointers and table entries that receive a value in both branches of a condition (`V2_NO_JONCTION_CADRE_CASE`,
+  `V2_NO_JONCTION_LOCALE_LOGEE`), an address proved in one place and reused in another (`V2_NO_BASE_DIRECTE_PREUVE`,
+  `V2_NO_PREUVE_PLUS_ZERO`, `V2_NO_COPIE_CHAINE_PLUS_ZERO`), and an indexed address saved on the stack
+  (`V2_NO_SPILL_ADRESSE_INDEXEE`).
+
+### Wrong code fixed: arithmetic
+- **`!x`, `a && b` and `a || b` are signed `int` values inside a calculation**: `(b - !a) > 0`, `(b - !a) / 3`, `>> 1` and
+  `(unsigned long)(!a - b)` were computed as unsigned bytes (`V2_NO_LOGIQUE_TYPE_INT`).
+- `x * 1`, with `x` on the stack, produced no code at all (`V2_NO_MUL_UN_PILE`).
+- `b | s` (also `+ - & ^`) in a function that uses all its registers could compute `s | s` (`V2_NO_A2_RESTE_DEST`).
+- Two cases of 32-bit comparisons with a value read through a pointer (`V2_NO_CP32_A2_CHAINE_FRAICHE`, `V2_NO_CP32_A2_REPLIE`).
+
+### Accepted now, refused before
+- `-*p` on bytes and 32-bit values (`V2_NO_MOINS_DEREF`).
+- A missing `#include` is reported by name, instead of `BrokenProcessPool`.
+
+### Known, not fixed yet
+Silent errors, found in two real projects. All are in the previous version too:
+- **`--` and `++` on a constant address, when the result is used**: `if (--*(volatile u16 *)0x54B4 == 0)` compares a register
+  that was never loaded. Write `x -= 1; if (x == 0)`.
+- **A byte read from a constant address into a wider global variable**: `word = *(volatile u8 *)0x5C06;` reads two bytes. Write
+  `word = (u16)*(volatile u8 *)0x5C06;`.
+- **An `unsigned long` parameter converted to a pointer** can be copied on 16 bits: `p = (const u16 *)a;`. Declare the parameter
+  as a pointer.
+- `if (f(n) >= (u16 *)g(n) + 5)`, two calls in one comparison, can compare a value with itself in a function that uses all its
+  registers. Store each result in a variable first.
+- Assembler: `ld a,(NAME+2)`, with `NAME` an `equ`, loads the address instead of the memory it points to. Compute the address in another `equ`.
+- Assembler: `jp cc,label` is turned into a relative jump, which is wrong in a routine copied to RAM.
+- `!3 - x` and `(3 && 3) - x`, with literal constants, are computed on 8 bits.
+
+Refused with an error, so no wrong code: `if (x) for (;;) ;`, `static const u8 *const t[2] = { (const u8 *)"AB", ... }`,
+`char t[2][3] = { "ABC", ... }`, `djnz` on an extended register, `label - base + constant` in assembly, and a few very long
+functions (`isel ...: filet`): split the statement.
+
 ## Unreleased — 2026-12-26, second update
 
 **Update: this version fixes silent errors in ordinary C**, most of them in structures, unions and pointers. They were found by

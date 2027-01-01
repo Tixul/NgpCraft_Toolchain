@@ -54,6 +54,10 @@ _BASES = (("_synth_label_n", 50000), ("_saut_booleen_n", 7000000))
 _SEUIL_PARALLELE = 60
 _MOD_OUVRIER = None
 
+from descente import descendre
+from divisions import divisions
+from objets import objets
+
 _COUT_APPEL = 4
 
 def _cout(lignes, corps):
@@ -89,13 +93,83 @@ def _largeurs_melangees(lignes):
             return l
     return None
 
+def _rate():
+    forces = ("V2_INTEGRATION_FORCEE", "V2_DESCENTE_FORCEE", "V2_OBJETS_FORCES")
+    return SelectError if any(os.environ.get(v) for v in forces) else (SelectError, LookupError, AttributeError, TypeError, ValueError)
+
+def _choisir_tac(fn, mod, avant):
+    import cout_pondere as V
+    from isel import _cadre_pile, _taille_octets
+    fn = divisions(fn, mod) or fn
+    o = objets(fn, mod)
+    res = r2 = None
+    if o is not None:
+        f2 = o[0]
+        try:
+            r2 = select_function(f2, mod)
+            if not V.propre(r2) or _largeurs_melangees(r2[0]):
+                r2 = None
+        except _rate():
+            r2 = None
+        etat = {att: getattr(mod, att, None) for att, _b in _BASES}
+        if r2 is not None and (len(fn.body) > 2500 and sum(x[2] for x in o[1]) >= 16 or os.environ.get("V2_OBJETS_FORCES")):
+            return f2, r2
+        _remettre(mod, avant)
+    res = select_function(fn, mod)
+    if r2 is None:
+        return fn, res
+    a, b = ((V.cout(r[0], {}), _taille_octets(r[0]), _cadre_pile(r[0])) for r in (res, r2))
+    pris = b[0] < a[0] and b[1] <= a[1] + 40 and b[2] <= a[2] + 4
+    if os.environ.get("V2_JOURNAL_GROS"):
+        with open(os.environ["V2_JOURNAL_GROS"], "a", encoding="utf-8") as fh:
+            fh.write(f"\t{fn.name}\t{o[1]}\tOBJETS {'GARDE' if pris else 'non'}\t{a} {b}\n")
+    if pris:
+        _remettre(mod, etat)
+        return f2, r2
+    return fn, res
+
+def _remettre(mod, etat):
+    for att, v in etat.items():
+        mod.__dict__.pop(att, None) if v is None else setattr(mod, att, v)
+
+def _descendue(fn, mod, res, avant):
+    f2 = descendre(fn, mod)
+    if f2 is None:
+        return res
+    import cout_pondere as V
+    from isel import _cadre_pile, _taille_octets
+    apres = {att: getattr(mod, att, None) for att, _b in _BASES}
+    _remettre(mod, avant)
+    try:
+        r2 = select_function(f2, mod)
+        motif = "largeurs" if _largeurs_melangees(r2[0]) else None if V.propre(r2) else "filet"
+    except _rate() as e:
+        r2, motif = None, str(e)[:60]
+    m = [(_taille_octets(r[0]), _cadre_pile(r[0]), V.cout(r[0], {})) if r else (0, 0, 0) for r in (res, r2)]
+    if motif is None and not os.environ.get("V2_DESCENTE_FORCEE"):
+        motif = "octets" if m[1][0] > m[0][0] + 8 else "pile" if m[1][1] > m[0][1] else "cout" if m[1][2] > m[0][2] else None
+    if os.environ.get("V2_JOURNAL_GROS"):
+        with open(os.environ["V2_JOURNAL_GROS"], "a", encoding="utf-8") as fh:
+            fh.write(f"\t{fn.name}\t-\tDESCENTE {motif or 'GARDE'}\t{m}\n")
+    if motif is None:
+        return r2
+    _remettre(mod, apres)
+    return res
+
+def _integree(f2, mod, avant, perdue=None):
+    f2, r = _choisir_tac(f2, mod, avant)
+    if perdue is not None and perdue(r):
+        return r
+    return _descendue(f2, mod, r, avant)
+
 def _selectionner(fn, mod):
     integ = getattr(mod, "_integration", None)
     if integ is None:
         from integration import integrer_module
         integ = mod._integration = integrer_module(mod)
     avant = {att: getattr(mod, att, None) for att, _b in _BASES}
-    res = select_function(fn, mod)
+    fn, res = _choisir_tac(fn, mod, avant)
+    res = _descendue(fn, mod, res, avant)
     if fn.name not in integ:
         return res
     from isel import _taille_octets
@@ -107,21 +181,33 @@ def _selectionner(fn, mod):
                 mod.__dict__.pop(att, None)
             else:
                 setattr(mod, att, v)
+    from integration import Gros
+    essais = integ[fn.name]
+    if isinstance(essais[0][1], Gros):
+        g = _essai_gros(fn, mod, res, essais[0][0], essais[0][1], avant, apres, remettre)
+        if g is None and os.environ.get("V2_GROS_PARTIEL"):
+            g = _essais_partiels(fn, mod, res, avant, apres, remettre)
+        if g is not None:
+            return g
+        essais = essais[1:]
+        remettre(apres)
+        if not essais:
+            return res
     t1 = _taille_octets(res[0])
     connus = mod.__dict__.setdefault("_cout_appelees", {})
-    for nom in {s[0] for _f, sites, _b in integ[fn.name] for s in sites} - set(connus):
+    for nom in {s[0] for _f, sites, _b in essais for s in sites} - set(connus):
         remettre(avant)
         connus[nom] = _COUT_APPEL + _cout(select_function(next(g for g in mod.functions if g.name == nom), mod)[0], {})
     c1 = _cout(res[0], connus)
     journal = os.environ.get("V2_JOURNAL_INTEGRATION")
-    for f2, sites, budget in integ[fn.name]:
+    for f2, sites, budget in essais:
         remettre(avant)
         try:
-            res2 = select_function(f2, mod)
+            res2 = _integree(f2, mod, avant)
             if (faux := _largeurs_melangees(res2[0])) is not None:
                 raise SelectError(f"version intégrée non assemblable : {faux.strip()}")
             t2, c2 = _taille_octets(res2[0]), _cout(res2[0], connus)
-        except SelectError as e:
+        except _rate() as e:
             res2, t2, c2 = None, str(e), None
         garde = res2 is not None and ((t2 <= t1 + budget and c2 < c1)
                                       or bool(os.environ.get("V2_INTEGRATION_FORCEE")))
@@ -132,6 +218,75 @@ def _selectionner(fn, mod):
             return res2
     remettre(apres)
     return res
+
+def _essai_gros(fn, mod, res, f2, noms, avant, apres, remettre):
+    import cout_pondere as V
+    from isel import _cadre_pile, _taille_octets
+    mesures = mod.__dict__.setdefault("_gros_mesures", {})
+    corps = {}
+    for n in noms:
+        if n not in mesures:
+            remettre(avant)
+            r = select_function(next(g for g in mod.functions if "_" + g.name == n), mod)
+            mesures[n] = (r[0], _taille_octets(r[0]), _cadre_pile(r[0]))
+        corps[n.lstrip("_")] = _COUT_APPEL + V.cout(mesures[n][0], corps)
+    remettre(avant)
+    c1 = V.cout(res[0], corps)
+    force = bool(os.environ.get("V2_INTEGRATION_FORCEE"))
+    try:
+        r2 = _integree(f2, mod, avant, None if force else lambda r: V.cout(r[0], corps) > 1.05 * c1)
+        motif = "largeurs" if _largeurs_melangees(r2[0]) else None if V.propre(r2) else "filet"
+    except _rate() as e:
+        r2, motif = None, str(e)[:60]
+    c2 = V.cout(r2[0], corps) if r2 else 0
+    t1, t2 = _taille_octets(res[0]) + sum(mesures[n][1] for n in noms), _taille_octets(r2[0]) if r2 else 0
+    p1, p2 = _cadre_pile(res[0]) + sum(mesures[n][2] + 4 for n in noms), _cadre_pile(r2[0]) if r2 else 0
+    if motif is None and not force:
+        motif = "cout" if c2 >= c1 else "octets" if t2 > t1 + int(os.environ.get("V2_GROS_OCTETS", "300")) else "pile" if p2 > p1 else None
+    j = os.environ.get("V2_JOURNAL_GROS")
+    if j:
+        with open(j, "a", encoding="utf-8") as fh:
+            fh.write(f"{getattr(mod, 'file', '')}\t{fn.name}\t{','.join(noms)}\t{motif or 'GARDE'}\tcout {c1} {c2}\toctets {t1} {t2}\tpile {_cadre_pile(res[0])} {p1} {p2}\n")
+    return r2 if motif is None else None
+
+PARTIEL_MAX = 6
+
+def _essais_partiels(fn, mod, res, avant, apres, remettre):
+    directes = mod._grosses_directes(fn)
+    if not 2 <= len(directes) <= PARTIEL_MAX:
+        return None
+    gagnent, garde = [], None
+    for n in directes + [None]:
+        if n is None and len(gagnent) < 2:
+            break
+        r = mod._grosses_partielle(fn, gagnent if n is None else [n])
+        g = _essai_gros(fn, mod, res, r[0], r[1], avant, apres, remettre) if r is not None else None
+        if g is not None:
+            garde = g, {att: getattr(mod, att, None) for att, _b in _BASES}
+            if n is not None:
+                gagnent.append(n)
+    if garde is None:
+        return None
+    remettre(garde[1])
+    return garde[0]
+
+def _sans_corps_morts(mod, tac_text, resultats):
+    choix = getattr(mod, "_grosses_noms", None)
+    if choix is None:
+        if os.environ.get("V2_NO_INTEGRATION_GROS") or os.environ.get("V2_NO_INTEGRATION"):
+            return set()
+        from integration import integrer_module
+        integrer_module(mod)
+        choix = getattr(mod, "_grosses_noms", set())
+    donnees = {x for l in tac_text.splitlines() if l.lstrip().startswith(",") for x in re.findall(r"_\w+", l)}
+    mots = [set(re.findall(r"_\w+", "\n".join(b))) for b, _s, _e in resultats]
+    morts = set()
+    while True:
+        n = {i for i, fn in enumerate(mod.functions) if i not in morts and "_" + fn.name in choix and "_" + fn.name not in donnees
+             and not any("_" + fn.name in m for k, m in enumerate(mots) if k != i and k not in morts)}
+        if not n:
+            return morts
+        morts |= n
 
 def _compiler_une(mod, fn):
     for att, base in _BASES:
@@ -314,7 +469,11 @@ def tac_to_asm(tac_text: str, module_name: str) -> str:
 
     _code_par_sec = {}
     helper_externs = []
-    for fn, (body, slots, externs) in zip(mod.functions, _selectionner_toutes(mod, tac_text)):
+    _choisies = _selectionner_toutes(mod, tac_text)
+    _morts = _sans_corps_morts(mod, tac_text, _choisies)
+    for _i, (fn, (body, slots, externs)) in enumerate(zip(mod.functions, _choisies)):
+        if _i in _morts:
+            continue
         label = '_' + fn.name
         _sec_fn = _fn_sec.get(fn.name, "f_code")
         code = _code_par_sec.setdefault(_sec_fn, [])

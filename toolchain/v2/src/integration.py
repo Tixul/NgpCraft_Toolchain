@@ -9,6 +9,8 @@ from tac_parser import Branch, Call, CallArg, FuncEnd, InlineAsm, Label, LocalDe
 
 POIDS_MAX = 24
 TOTAL_MAX = 160
+GROS_MAX, GROS_TOTAL, GROS_COPIE = 400, 500, 90
+ETIQ_PARTIELLE = 100000
 OCTETS_APPEL = 4
 OCTETS_BOUCLE = 32
 _IMMS = (K.IMM_RAW, K.IMM_U, K.IMM_L, K.IMM_LU)
@@ -109,22 +111,22 @@ def _nettoyer(corps):
             return fin
         corps = fin
 
-def _candidate(fn, T):
+def _candidate(fn, T, gros=False):
     if fn.is_interrupt or fn.static_consts or _coupe(fn.name):
         return False
     corps = _nettoyer(list(fn.body))
     n = sum(1 for it in corps if not isinstance(it, (Label, FuncEnd)))
-    if not n or n > 3 * POIDS_MAX:
+    if not n or n > (GROS_MAX if gros else 3 * POIDS_MAX):
         return False
     if any(T.scalaire(p.type_) is None for p in fn.params):
         return False
     vus = set()
     for it in corps:
-        if isinstance(it, (InlineAsm, Call, CallArg)):
+        if isinstance(it, InlineAsm) or (isinstance(it, (Call, CallArg)) and not gros):
             return False
         if isinstance(it, Label):
             vus.add(it.target)
-        elif isinstance(it, Branch) and it.target in vus:
+        elif isinstance(it, Branch) and it.target in vus and not gros:
             return False
         for k, o in enumerate(_operandes(it)):
             while o.kind == K.DEREF and o.base is not None:
@@ -158,6 +160,8 @@ def _propager(corps, const, temps, T):
                     out.append(Branch("jmp", None, it.target))
                 change = True
                 continue
+            if isinstance(it, (Call, CallArg)) and any(o.raw.lstrip("*") in const for o in _operandes(it)):
+                raise Refus("constante passée à un appel")
             if isinstance(it, Quad):
                 for o in _operandes(it):
                     b = o
@@ -210,6 +214,7 @@ class _Appelant:
         self.n_temp = max(list(fn.temps) + [0])
         self.ajoute = 0
         self.sites = []
+        self.gros = False
 
     def temp(self, typ):
         self.n_temp += 1
@@ -221,8 +226,72 @@ class _Appelant:
         self.f.locals.append(LocalDecl(self.n_local, f"{nom}{self.n_local}", typ, size, 1))
         return "I%d" % self.n_local
 
+def _adresse_simple(corps, arg, pos, fin, adresses, T, f):
+    if arg.kind != K.TEMP or os.environ.get("V2_NO_ADRESSE_REFAITE"):
+        return None
+    d = None
+    for i, it in enumerate(corps):
+        w = _ecrit(it)
+        if w is not None and w.raw == arg.raw:
+            if d is not None:
+                return None
+            d = i
+        elif i != pos and any(o.raw.lstrip("*") == arg.raw for o in _operandes(it)):
+            return None
+    if d is None or d >= pos or not isinstance(corps[d], Quad) or any(isinstance(corps[i], (Label, Branch)) for i in range(d, pos)):
+        return None
+    q = corps[d]
+    if q.op == "ADDR":
+        return d if q.a1.kind == K.SYMBOL else None
+    if q.op != "+" or q.a1.kind not in (K.LOCAL, K.PARAM) or q.a2 is None or q.a2.kind not in _IMMS or q.a1.raw in adresses \
+            or T.scalaire(T.de(f, q.a1)) != 4 or T.entier(T.de(f, q.a1)):
+        return None
+    if any((w := _ecrit(corps[i])) is not None and w.raw == q.a1.raw for i in range(d, fin)):
+        return None
+    return d
+
+def _etranger(o):
+    if o is None or not _VREG.match(o.raw):
+        return copy.copy(o)
+    c = copy.copy(o)
+    c.raw = "@@" + o.raw
+    return c
+
+def _refaire_adresses(corps, refaire, g):
+    out, n = [], [max(list(g.temps) + [0])]
+    g.temps = dict(g.temps)
+
+    def calcul(raw, dest):
+        q = refaire[raw]
+        return Quad(q.op, _etranger(q.a1), _etranger(q.a2), dest, q.line)
+    for it in corps:
+        touche = [o for o in _operandes(it) if o.raw.lstrip("*") in refaire]
+        if not touche:
+            out.append(it)
+            continue
+        if isinstance(it, Quad) and it.op == "=" and it.a1.kind == K.TEMP and it.a2.raw in refaire:
+            out.append(calcul(it.a2.raw, copy.copy(it.a1)))
+            continue
+        neufs = {}
+        for o in touche:
+            raw = o.raw.lstrip("*")
+            if raw not in neufs:
+                n[0] += 1
+                g.temps[n[0]] = g.params[int(raw[1:]) - 1].type_
+                neufs[raw] = "T%d" % n[0]
+                out.append(calcul(raw, parse_operand(neufs[raw])))
+        rem = lambda o: o if o is None or o.raw.lstrip("*") not in neufs else \
+            parse_operand("*" * (len(o.raw) - len(o.raw.lstrip("*"))) + neufs[o.raw.lstrip("*")])
+        c = copy.copy(it)
+        for champ in ("a1", "a2", "re", "cond", "arg", "result", "callee"):
+            if getattr(c, champ, None) is not None:
+                setattr(c, champ, rem(getattr(c, champ)))
+        out.append(c)
+    return out
+
 def _greffer(A, corps_fn, deb, fin, args, g):
     T, call = A.T, corps_fn[fin]
+    g = copy.copy(g)
     corps = _nettoyer(list(g.body))
     ecrits, adresses = set(), set()
     for it in corps:
@@ -232,7 +301,7 @@ def _greffer(A, corps_fn, deb, fin, args, g):
         if isinstance(it, Quad) and it.op == "ADDR":
             adresses.add(it.a1.raw)
     adresses_app = {it.a1.raw for it in corps_fn if isinstance(it, Quad) and it.op == "ADDR"}
-    const, subst, copies = {}, {}, {}
+    const, subst, copies, refaire, otes = {}, {}, {}, {}, set()
     for k, pos in args.items():
         p, arg = g.params[k - 1], corps_fn[pos].arg
         raw, tp = "P%d" % k, T.scalaire(p.type_)
@@ -247,6 +316,10 @@ def _greffer(A, corps_fn, deb, fin, args, g):
             ta = T.scalaire(T.de(A.f, arg))
             if ta is None or ta < tp:
                 raise Refus("argument plus étroit que le paramètre")
+            if ro and tp == 4 and (d := _adresse_simple(corps_fn, arg, pos, fin, adresses_app, T, A.f)) is not None:
+                refaire[raw] = corps_fn[d]
+                otes.add(d)
+                continue
             if ro and arg.kind in (K.LOCAL, K.PARAM) and arg.raw not in adresses_app \
                     and T.base(T.de(A.f, arg)) == T.base(p.type_) \
                     and not any((w := _ecrit(corps_fn[j])) is not None and w.raw == arg.raw
@@ -265,8 +338,10 @@ def _greffer(A, corps_fn, deb, fin, args, g):
                 k = int(raw[1:])
                 copies[raw] = (args[k], g.params[k - 1].type_, corps_fn[args[k]].arg)
             const = {}
+    if refaire:
+        corps = _refaire_adresses(corps, refaire, g)
     poids = sum(1 for it in corps if not isinstance(it, (Label, FuncEnd)))
-    if poids > POIDS_MAX or A.ajoute + poids > TOTAL_MAX:
+    if poids > (GROS_MAX if A.gros else POIDS_MAX) or A.ajoute + poids > (GROS_TOTAL if A.gros else TOTAL_MAX):
         raise Refus("corps trop gros")
     if not corps or not isinstance(corps[-1], (FuncEnd, Branch)):
         raise Refus("fin de corps inattendue")
@@ -279,6 +354,8 @@ def _greffer(A, corps_fn, deb, fin, args, g):
     def ren(o):
         if o is None:
             return None
+        if o.raw.startswith("@@"):
+            return parse_operand(o.raw[2:])
         m = _VREG.match(o.raw)
         if not m:
             return copy.copy(o)
@@ -314,6 +391,14 @@ def _greffer(A, corps_fn, deb, fin, args, g):
             neuf.append(Label(lab(it.target)))
         elif isinstance(it, Branch):
             neuf.append(Branch(it.kind, ren(it.cond) if it.cond is not None else None, lab(it.target)))
+        elif isinstance(it, CallArg):
+            c2 = copy.copy(it)
+            c2.arg = ren(it.arg)
+            neuf.append(c2)
+        elif isinstance(it, Call):
+            c2 = copy.copy(it)
+            c2.result, c2.callee = ren(it.result), ren(it.callee)
+            neuf.append(c2)
         elif it.op == "=" and it.a1.kind == K.RETREG:
             typ = g.temps.get(it.re.index) if it.re is not None and it.re.kind == K.TEMP else None
             if T.scalaire(typ) is None:
@@ -342,6 +427,8 @@ def _greffer(A, corps_fn, deb, fin, args, g):
     tete = []
     positions = set(args.values())
     for j in range(deb, fin):
+        if j in otes:
+            continue
         if j not in positions:
             tete.append(corps_fn[j])
         elif j in par_pos:
@@ -350,6 +437,60 @@ def _greffer(A, corps_fn, deb, fin, args, g):
     A.ajoute += len(neuf) + len(copies)
     A.sites.append((g.name, poids, id(call) in A.boucles))
     return tete + neuf
+
+def _test_direct(neuf, corps, fin, call, label, f, T):
+    if os.environ.get("V2_NO_TEST_DIRECT") or call.result is None or call.result.kind != K.TEMP or fin + 2 >= len(corps):
+        return neuf, 0
+    tr, q, br = call.result.raw, corps[fin + 1], corps[fin + 2]
+    if not (isinstance(q, Quad) and q.op in ("==", "!=") and q.a1.raw == tr and q.a2.kind in _IMMS and q.a2.index == 0
+            and isinstance(br, Branch) and br.kind in ("true", "false") and br.cond.raw == q.re.raw and q.re.kind == K.TEMP):
+        return neuf, 0
+    if any(o.raw.lstrip("*") in (tr, q.re.raw) for j, it in enumerate(corps) if j not in (fin, fin + 1, fin + 2) for o in _operandes(it)):
+        return neuf, 0
+    if len(neuf) < 2 or not (isinstance(neuf[-1], Quad) and neuf[-1].op == "=" and neuf[-1].a1.raw == tr
+                             and neuf[-1].a2.kind == K.LOCAL and isinstance(neuf[-2], Label)):
+        return neuf, 0
+    ires, sortie = neuf[-1].a2.raw, neuf[-2].target
+    from descente import garde
+    larg = T.scalaire(T.de(f, neuf[-1].a2))
+    if larg is None:
+        return neuf, 0
+    masque = (1 << 8 * larg) - 1 if garde("test_direct.largeur") else -1
+    pris = lambda v: ((v != 0) == (q.op == "!=")) == (br.kind == "true")
+    out, suite, n = [], None, len(neuf) - 2
+    k = 0
+    while k < n:
+        it = neuf[k]
+        suivant = neuf[k + 1]
+        va = isinstance(suivant, Label) and suivant.target == sortie or \
+            isinstance(suivant, Branch) and suivant.kind == "jmp" and suivant.target == sortie
+        if isinstance(it, Quad) and it.op == "=" and it.a1.raw == ires and it.a2.kind in _IMMS and va:
+            if pris(it.a2.index & masque):
+                out.append(Branch("jmp", None, br.target))
+            else:
+                suite = suite or label()
+                out.append(Branch("jmp", None, suite))
+            k += 1 if isinstance(suivant, Label) else 2
+            continue
+        out.append(it)
+        k += 1
+    if len(out) == n and suite is None and not any(isinstance(a, Branch) and a.target == br.target for a in out):
+        return neuf, 0
+    if any(isinstance(it, Branch) and it.target == sortie for it in out) or \
+            not (out and isinstance(out[-1], (FuncEnd, Branch)) and getattr(out[-1], "kind", "jmp") == "jmp"):
+        out += [neuf[-2], neuf[-1], q, br]
+    if suite is not None:
+        out.append(Label(suite))
+    return _nettoyer_local(out, br.target), 2
+
+def _nettoyer_local(items, dehors):
+    out = []
+    for k, it in enumerate(items):
+        if isinstance(it, Branch) and it.kind == "jmp" and k + 1 < len(items) and isinstance(items[k + 1], Label) \
+                and items[k + 1].target == it.target:
+            continue
+        out.append(it)
+    return out
 
 def _arguments(corps, fin, n):
     args, j, k = {}, fin - 1, 1
@@ -370,8 +511,9 @@ def _appels_en_boucle(corps):
             out |= {id(x) for x in corps[ou[it.target]:j] if isinstance(x, Call)}
     return out
 
-def _integrer_fonction(fn, bonnes, T, label, leger=False):
+def _integrer_fonction(fn, bonnes, T, label, leger=False, gros=False):
     A = _Appelant(fn, T, label)
+    A.gros = gros
     A.boucles = _appels_en_boucle(fn.body)
     corps, i = list(fn.body), 0
     while i < len(corps):
@@ -396,7 +538,11 @@ def _integrer_fonction(fn, bonnes, T, label, leger=False):
             A.f.locals, A.f.temps, A.n_local, A.n_temp, A.ajoute = garde
             i += 1
             continue
-        corps[deb:i + 1] = neuf
+        if gros:
+            neuf, saut = _test_direct(neuf, corps, i, it, label, A.f, T)
+        else:
+            saut = 0
+        corps[deb:i + 1 + saut] = neuf
         i = deb + len(neuf)
     if not A.sites:
         return None
@@ -430,4 +576,85 @@ def integrer_module(mod):
             if r is not None and len(r[1]) < len(essais[0][1]):
                 essais.append(r)
             out[fn.name] = [(f, s, sum(OCTETS_BOUCLE if b else OCTETS_APPEL for _n, _p, b in s)) for f, s in essais]
+    if not os.environ.get("V2_NO_INTEGRATION_GROS"):
+        _grosses(mod, T, bonnes, label, out)
     return out if haut[0] < 50000 else {}
+
+def _statique(fn):
+    from backend import _label_sclass
+    return _label_sclass(fn.label_line) == 5
+
+def _grosses(mod, T, petites, label, out):
+    sites, noms = {}, {"_" + f.name: f for f in mod.functions}
+    for f in mod.functions:
+        for it in f.body:
+            if isinstance(it, Call) and it.callee is None:
+                sites.setdefault(it.target.lstrip("@"), []).append(f.name)
+    choix = {}
+    for n, s in sites.items():
+        g = noms.get(n)
+        if g is None or not _statique(g) or n[1:] in s or not _candidate(g, T, gros=True):
+            continue
+        items = sum(1 for it in g.body if not isinstance(it, (Label, FuncEnd)))
+        if len(s) == 1 or (len(s) <= 3 and items <= GROS_COPIE):
+            choix[n] = g
+    fait, encours = {}, set()
+
+    def version(f):
+        if f.name in fait:
+            return fait[f.name]
+        if f.name in encours:
+            raise Refus("récursion")
+        encours.add(f.name)
+        bonnes, dedans = dict(petites), {}
+        for it in f.body:
+            n = it.target.lstrip("@") if isinstance(it, Call) and it.callee is None else None
+            if n in choix and n not in dedans:
+                try:
+                    v, d = version(choix[n])
+                except Refus:
+                    continue
+                bonnes[n], dedans[n] = v, d + [n]
+        r = _integrer_fonction(f, bonnes, T, label, gros=True) if dedans else None
+        encours.discard(f.name)
+        if r is None or not any("_" + s[0] in dedans for s in r[1]):
+            fait[f.name] = (f, [])
+        else:
+            tous = [x for s in r[1] for x in dedans.get("_" + s[0], [])]
+            fait[f.name] = (r[0], list(dict.fromkeys(tous)))
+        return fait[f.name]
+    for f in mod.functions:
+        if f.is_interrupt or _coupe(f.name):
+            continue
+        try:
+            v, d = version(f)
+        except Refus:
+            continue
+        if d:
+            out.setdefault(f.name, []).insert(0, (v, Gros(d), None))
+    mod._grosses_noms = set(choix)
+    rang = {f.name: i for i, f in enumerate(mod.functions)}
+
+    def partielle(f, gardees):
+        suite = [ETIQ_PARTIELLE + 4000 * rang[f.name]]
+
+        def neuve():
+            suite[0] += 1
+            return suite[0]
+        bonnes, dedans = {} if not petites else dict(petites), {}
+        for n in gardees:
+            v, d = fait.get(n.lstrip("_")) or (choix[n], [])
+            bonnes[n], dedans[n] = v, d + [n]
+        try:
+            r = _integrer_fonction(f, bonnes, T, neuve, gros=True)
+        except Refus:
+            return None
+        if r is None or {"_" + s[0] for s in r[1]} & set(dedans) != set(gardees):
+            return None
+        return r[0], Gros(dict.fromkeys(x for n in gardees for x in dedans[n]))
+    mod._grosses_partielle = partielle
+    mod._grosses_directes = lambda f: [n for n in dict.fromkeys(it.target.lstrip("@") for it in f.body
+                                                                if isinstance(it, Call) and it.callee is None) if n in choix]
+
+class Gros(list):
+    pass

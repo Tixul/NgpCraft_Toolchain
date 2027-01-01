@@ -204,6 +204,28 @@ class _CSE:
                     dispo[k] = self.racine(it.re.raw)
             return dispo
 
+        _long = _genv("V2_CSE_FLOT_LONG")
+        vus, a_voir = {b: TOUT for b in succ}, {b: True for b in succ}
+        actes = {}
+        if not _long:
+            for b, (d, f) in enumerate(blocs):
+                actes[b] = ac = []
+                for i in range(d, f):
+                    it = corps[i]
+                    k = self._cle(it) if isinstance(it, Quad) else None
+                    tue = [o.raw for o in _ecrits(it) if o.kind in (OperandKind.LOCAL, OperandKind.PARAM)]
+                    if k is not None or tue:
+                        ac.append((k, tue, self.racine(it.re.raw) if k is not None else None))
+
+        def rapide(b, dispo):
+            for k, tue, r in actes[b]:
+                for raw in tue:
+                    for x in [x for x in dispo if raw in x[1:-1]]:
+                        del dispo[x]
+                if k is not None and k not in dispo:
+                    dispo[k] = r
+            return dispo
+
         change, tours = True, 0
         while change:
             change = False
@@ -212,10 +234,19 @@ class _CSE:
                 self.abandon = True
                 return False
             for b in range(len(blocs)):
-                s = parcourt(b, entree_de(b), False)
+                if not _long and not (a_voir[b] or vus[b] is TOUT):
+                    continue
+                a_voir[b] = False
+                e = entree_de(b)
+                if not _long and vus[b] is not TOUT and e == vus[b]:
+                    continue
+                vus[b] = dict(e)
+                s = parcourt(b, e, False) if _long else rapide(b, e)
                 if s != sortie[b]:
                     sortie[b] = s
                     change = True
+                    for x in succ[b]:
+                        a_voir[x] = True
         avant = len(self.cand)
         if _genv("V2_CSE_TRACE_DISPO"):
             for b in range(len(blocs)):

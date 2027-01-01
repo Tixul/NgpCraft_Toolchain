@@ -100,7 +100,19 @@ class Ins:
         self.barriere = False
         self._mem = 0
 
+_VUES = {}
+
 def _analyser(l, ctx):
+    i = _VUES.get(l)
+    if i is None:
+        i = _analyser_ligne(l, ctx)
+        if i.kind in ("op", "vide", "label") and i.mn not in ("cal", "calr", "swi", "mul", "muls") and not i.barriere:
+            if len(_VUES) > 400000:
+                _VUES.clear()
+            _VUES[l] = i
+    return i
+
+def _analyser_ligne(l, ctx):
     ins = Ins(l)
     s = l.split(";")[0]
     if not s.strip():
@@ -320,7 +332,10 @@ def _analyser(l, ctx):
         if d is None:
             raise _Inconnu(l)
         ins.toks.append((0, ops[0].upper(), d, False))
-        ins.reads |= d
+        bas = d
+        if base.startswith("mul") and _bits(d) in (2, 4) and not _genv("V2_NO_OPT_ASM_MUL_BAS"):
+            bas = sum((d & -d) << z for z in range(_bits(d) // 2))
+        ins.reads |= bas
         ins.wmust |= d
         lit_op(1, ops[1])
         if base.startswith("div"):
@@ -655,10 +670,45 @@ def _transfert(ins, k, faits):
         return sortie
     ecrit = ins.wmust | ins.wmay
     if ecrit & TOUS_REGS:
+        nuls = () if _genv("V2_NO_OPT_ASM_NULS") else _octets_nuls(ins, faits)
         _oublier_pos(sortie, k)
         for u in _unites(ecrit & TOUS_REGS):
             sortie.pop(u, None)
+        for u in nuls:
+            sortie[u] = ("c", 0)
+        if ins.mn in ("sll", "sla") and len(ins.ops) == 2 and ins.ops[0] in ("0x8", "8") and not _genv("V2_NO_OPT_ASM_NULS"):
+            r = _reg_de(ins.ops[1])
+            if r is not None and _bits(r) == 2:
+                bas, haut = _unites(r)
+                sortie[bas] = ("c", 0)
+                if faits.get(bas) is not None:
+                    sortie[haut] = faits[bas]
     return sortie
+
+def _octets_nuls(ins, faits):
+    if len(ins.ops) != 2:
+        return ()
+    if ins.mn == "and":
+        r, v = _reg_de(ins.ops[0]), ins.ops[1]
+        if r is None or not re.fullmatch(r"0x[0-9a-fA-F]+|\d+", v):
+            return ()
+        v = int(v, 0)
+        return [u for j, u in enumerate(_unites(r)) if not (v >> (8 * j)) & 0xFF or faits.get(u) == ("c", 0)]
+    if ins.mn == "srl":
+        r, v = _reg_de(ins.ops[1]), ins.ops[0]
+        if r is None or not re.fullmatch(r"0x[0-9a-fA-F]+|\d+", v):
+            return ()
+        us, v = _unites(r), int(v, 0)
+        if not 0 < v < 16:
+            return ()
+        out = []
+        for j in range(len(us) - 1, -1, -1):
+            if faits.get(us[j]) == ("c", 0) or j >= len(us) - v // 8:
+                out.append(us[j])
+            else:
+                break
+        return out
+    return ()
 
 def _oublier_pos(faits, k):
     for u in [u for u, v in faits.items() if v[0] == "v" and v[1] == k]:
@@ -715,11 +765,27 @@ def _redondantes(fo, remplacer=None):
     return out
 
 _SANS_EFFET = {"ld", "lda", "extz", "exts"} | _ALU
+_SANS_EFFET_2 = {"mul", "muls", "neg", "cpl", "inc", "dec", "sll", "srl", "sla", "sra"}
+
+def _mort2(ins):
+    if _genv("V2_NO_OPT_ASM_MORT2") or ins.barriere or "XSP" in ins.txt.split(";")[0].upper() and not (
+            ins.mn == "ld" and len(ins.ops) == 2 and _reg_de(ins.ops[0]) is not None and _case_pile(ins.ops[1]) is not None):
+        return False
+    if ins.mn == "ld":
+        return ins.classe == "ok" and _reg_de(ins.ops[0]) is not None and len(ins.ops) == 2 and _case_pile(ins.ops[1]) is not None
+    return ins.mn in _SANS_EFFET_2 and bool(ins.ops) and not any("(" in o for o in ins.ops) \
+        and _reg_de(ins.ops[0] if ins.mn in ("mul", "muls") else ins.ops[-1]) is not None
 
 def _mortes(fo):
     out = []
     for k, ins in enumerate(fo.ins):
-        if ins.kind != "op" or ins.classe != "ok":
+        if ins.kind != "op":
+            continue
+        if _mort2(ins):
+            if not (ins.wmust | ins.wmay) & fo.lout[k]:
+                out.append(k)
+            continue
+        if ins.classe != "ok":
             continue
         base = ins.mn
         if base not in _SANS_EFFET:
@@ -786,6 +852,11 @@ def _essai_arriere(fo, i):
             continue
         if ins.kind != "op":
             return None
+        if ins.mn in ("ld", "lda") and ins.classe == "ok" and len(ins.ops) == 2 and ins.ops[0].upper() == sn \
+                and _reg_de(ins.ops[1]) is None and (ins.reads & (sm | dm)) and not _genv("V2_NO_OPT_ASM_ARRIERE_BASE"):
+            nouv = {j: _remplacer(fo.ins[j], sn, dn) for j in rename}
+            nouv[k] = "\t" + ins.mn + "\t" + dn + "," + ins.ops[1]
+            return _bilan(fo, i, nouv, range(k, i + 1))
         if _touche(ins, dm):
             return None
         if _touche(ins, sm):
@@ -878,8 +949,12 @@ def _essai_banc_arriere(fo, i):
             continue
         if ins.kind != "op":
             return None
+        dernier = False
         if _touche(ins, bdm):
-            return None
+            if (ins.wmust | ins.wmay) & bdm or ins.mn not in ("ld", "lda") or not ins.wmust & bsm \
+                    or _genv("V2_NO_OPT_ASM_BANC_ADRESSE"):
+                return None
+            dernier = True
         if _touche(ins, bsm):
             if ins.classe != "ok":
                 return None
@@ -888,10 +963,12 @@ def _essai_banc_arriere(fo, i):
                 couvert |= m
             if _touche(ins, bsm) & ~couvert:
                 return None
-        if (ins.wmust & sm) == sm:
+        if (ins.wmust & sm) == sm or (ins.wmust & bsm and not _genv("V2_NO_OPT_ASM_BANC_MORCEAUX")):
             r = _verifier_suite(fo, k, i, sm, bsm, bs, bd)
             if r is not None:
                 return r
+        if dernier:
+            return None
         k -= 1
     return None
 
@@ -904,7 +981,7 @@ def _verifier_suite(fo, k, i, sm, bsm, bs, bd):
         if (ins.reads | ins.wmay) & bsm & ~ecrit:
             return None
         ecrit |= ins.wmust & bsm
-    if fo.lout[i] & ecrit:
+    if fo.lout[i] & ecrit or sm & ~ecrit:
         return None
     ecrit_d = (ecrit >> (4 * bs)) << (4 * bd)
     dm = (sm >> (4 * bs)) << (4 * bd)
@@ -998,6 +1075,12 @@ def optimiser(lines, nom="", rend_valeur=True, est_isr=False, abi_ixiy=True, asm
                     for k, l in ret.items():
                         lignes[k] = l
                     continue
+        if not _genv("V2_NO_REGLES"):
+            import opt_regles
+            r = opt_regles.appliquer(fo)
+            if r is not None:
+                lignes = r
+                continue
         occupe = set()
         retirer = set()
         for k in range(len(fo.ins)):

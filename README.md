@@ -121,18 +121,18 @@ cached, so later builds only recompile what changed.
 
 ## Speed of the generated code
 
-Two optimisations are on by default: small functions called from the same file are inlined, and six
-passes clean up the generated assembly of each module. The same C source, built with both compilers
+Two kinds of optimisation are on by default: `static` functions called from the same file are inlined
+(with related clean-ups of the program itself), and a series of passes improves the generated assembly of each module. The same C source, built with both compilers
 (vendor compiler at `-O3`), measured in the emulator with the same input:
 
 | Game | CPU cycles per game turn, compared with the vendor compiler |
 |---|---|
-| Falling-block puzzle | −14 % |
-| Dungeon crawler | −12 % |
-| Shoot 'em up | −9 % |
-| Action platformer (large game, already tuned by hand) | −5 % |
+| Falling-block puzzle | −20 % |
+| Dungeon crawler | −23 % |
+| Shoot 'em up | −21 % |
+| Action platformer (large game, already tuned by hand) | −10 % |
 
-Averages over 840 game turns (1,080 for the platformer), waiting time excluded. These are four games, not a general
+Averages over 840 game turns (four stretches of play for the platformer), waiting time excluded. These are four games, not a general
 rule, and they have not been timed on a console yet. A given function can still be slower than the vendor compiler's.
 
 If a game misbehaves, build it once without each optimisation: it tells you where to look, and it is
@@ -148,8 +148,8 @@ ngpcraft build my_game -g
 
 `-g` also writes `bin/main.ngdbg` next to the ROM: the C file and line of every address, and the
 name of every function (`static` ones included, which the linker map does not list). The ROM
-itself is **identical byte for byte** with or without `-g`, so what you debug is exactly what you
-ship. Paths in the file are relative to the project: no folder name of your computer ends up
+should be the same with or without `-g`, but one module has been seen to differ by two bytes (correct
+code in both cases): build the ROM you ship without `-g`. Paths in the file are relative to the project: no folder name of your computer ends up
 in it.
 
 The **NgpCraft Emulator** picks the `.ngdbg` up automatically when it sits next to the ROM.
@@ -195,6 +195,8 @@ The compiler reproduces the vendor compiler's behaviour, including its surprises
   library itself.
 - Static variables are **not** cleared at start-up on the real console: initialise them in
   your code.
+- **Some silent code errors are known and not fixed yet**, with simple ways around them: see *Known, not
+  fixed yet* at the top of `CHANGELOG.md`.
 - A few very long functions stop the build with an error that mentions `filet`: the compiler ran out of
   registers. No wrong code is produced; split the longest statement into two.
 - The **watchdog** must be written regularly (`0x4E` to `0x006F`, usually in the vertical blank

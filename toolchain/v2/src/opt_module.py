@@ -1,6 +1,7 @@
 import collections
 import os
 import re
+import sys
 
 import opt_asm as O
 
@@ -209,7 +210,7 @@ def _base(l):
     return (m.group(1), m.group(2), int(m.group(3) or "0", 0)) if m and m.group(1) != "XSP" else None
 CTX = {"vivant_ret": REG_["XIZ"] | REG_["XHL"], "abi_ixiy": True, "asm_publics": set()}
 def passe_idx16(lines, ctx):
-    ram = ram_de(ctx["asm"]); L = list(lines)
+    ram = ctx["ram"] if "ram" in ctx else ram_de(ctx["asm"]); L = list(lines)
     if not any("_" in l for l in L): return L
     for _ in range(400):
         try: fo = O._Fonction(L, dict(CTX))
@@ -251,6 +252,11 @@ def _un(L, fo, ram):
                 j = uses[0]; XI = fo.ins[j].ops[1].upper()
                 if XI in O._BANCS or not XI.startswith("X") or XI not in REG_ or XI == XB or fo.lout[j] & O.F: continue
                 N = list(L); N[j] = "\tlda\t%s,%s+%s" % (XB, XI, ajoute(S, K)); del N[k]; STAT["ld+add"] += 1; return N
+            if len(uses) == 1 and fo.ins[uses[0]].mn == "lda" and not os.environ.get("V2_NO_IDX16_LDA"):
+                j = uses[0]; m = re.fullmatch(XB + r"\+(WA|BC|DE|HL|IX|IY|IZ)", fo.ins[j].ops[1].strip(), re.I); r = m and m.group(1).upper()
+                if r and fo.ins[j].ops[0].upper() == XB and r != XB[1:] and not (fo.lin[j] & REG_["Q" + r]):
+                    N = list(L); N[j:j + 1] = ["\texts\tX" + r, "\tlda\t%s,X%s+%s" % (XB, r, ajoute(S, K))]
+                    if O._taille(N[j + 1]) and O._taille(N[j]) + O._taille(N[j + 1]) < O._taille(L[k]) + O._taille(L[j]): del N[k]; STAT["lda+lda"] += 1; return N
             if not fin: continue
             rep = {}; ext = []; der = {}
             for j in uses:
@@ -368,6 +374,7 @@ def empilages(F, c):
         k -= 1
     return out
 def haut_a(D, c, k, i): return D[c] - D[k + 1]
+ECRIT = re.compile(r"(?:ld|add|sub|and|or|xor)[bw]?|(inc|dec)b?", re.I)
 def lectures(F, s, z):
     L = {}
     for k, i in enumerate(F.fo.ins):
@@ -377,7 +384,10 @@ def lectures(F, s, z):
         t = nu(i.txt)
         if "XSP" not in t.upper(): continue
         if ajuste_xsp(i) is not None or re.match(r"\s*(dec\s+\w+,XSP|lda\s+XSP,XSP-)", t, re.I): continue
-        if re.search(r"XSP", re.sub(r"\(XSP[^)]*\)", "", t), re.I): return None
+        if re.search(r"XSP", re.sub(r"\(XSP[^)]*\)", "", t), re.I):
+            m = re.fullmatch(r"\s*lda\s+X\w\w,XSP(?:\+(0x[0-9a-f]+|\d+))?\s*", t, re.I)
+            if not m or int(m.group(1) or "0", 0) >= F.D[k] or os.environ.get("V2_NO_ARG_ECRIT"): return None
+            continue
         for m in SP.finditer(t):
             d = int(m.group(1) or "0", 0) - F.D[k] - 4; w = taille_acces(i, m.group(0))
             if w is None: return None
@@ -385,13 +395,26 @@ def lectures(F, s, z):
             if d < s or d + w > s + z: return None
             j = [n for n, o in enumerate(i.ops) if o.startswith("(XSP")]
             if len(j) != 1 or k in L: return None
-            j = j[0]; b = i.mn[:-1] if i.mn not in O._SUFFIXABLES and i.mn[-1:] in "bw" else i.mn
+            j = j[0]; ec = ECRIT.fullmatch(i.mn) if j == (1 if i.mn.startswith(("inc", "dec")) else 0) and not os.environ.get("V2_NO_ARG_ECRIT") else None
+            if ec and d == s and (w == z or w == 1 and z == 2) and (not ec.group(1) or w == 1) and i.ops[-1 if not ec.group(1) else 0].upper() not in ("F",):
+                L[k] = (0, w); continue
+            b = i.mn[:-1] if i.mn not in O._SUFFIXABLES and i.mn[-1:] in "bw" else i.mn
             if not (b in ("ld", "add", "sub", "and", "or", "xor", "adc", "sbc") and j == 1 and O._reg_de(i.ops[0]) or b == "cp" or b == "push" or b in ("mul", "muls") and j == 1): return None
             L[k] = (d - s, w)
     return L
 PAIRES = ("WA", "BC", "DE", "HL"); IDX = ("IX", "IY")
+OCT = ("E", "D", "C", "B", "L", "H", "A", "W")
+def octet_bas(src):
+    u = src.upper()
+    if u in PAIRES: return u[1]
+    if u in IDX + ("IZ",): return u + "L"
+    if u in ("QIX", "QIY", "QIZ"): return u + "L"
+    if src.startswith("("): return src
+    m = re.fullmatch(r"0x[0-9a-f]+|\d+", src, re.I)
+    return "0x%x" % (int(src, 0) & 255) if m else None
 def sous(P, d, w):
     b = P[1:] if P.startswith("X") else P
+    if len(P) == 1: return P if (d, w) == (0, 1) else None
     if w == 4: return P if P.startswith("X") else None
     if w == 2: return b if d == 0 else None
     if b in IDX or d > 1: return None
@@ -416,7 +439,8 @@ def essai(F, sites, s, z):
     if not lec:
         REFUS["case jamais lue"] += 1; return None
     vo = vie_case(F.fo, lec); best = None
-    for P in (PAIRES + IDX if z == 2 else tuple("X" + p for p in PAIRES + IDX)):
+    octet = z == 2 and all(a == (0, 1) for a in lec.values()) and not os.environ.get("V2_NO_ARG_OCTET")
+    for P in ((OCT if octet else ()) + PAIRES + IDX if z == 2 else tuple("X" + p for p in PAIRES + IDX)):
         pm = REG_[P]
         if any(sous(P, *a) is None for a in lec.values()): continue
         if any(vo[k] and (i.wmust | i.wmay) & pm for k, i in enumerate(F.fo.ins)): REFUS["P écrit dans l'appelé"] += 1; continue
@@ -434,7 +458,11 @@ def essai(F, sites, s, z):
         for G, cs in sites.items():
             rg = {}; actifs = []; fo, D = G.fo, G.D
             for c, p in cs:
-                i = fo.ins[p]; src = i.ops[0]; u = src.upper()
+                i = fo.ins[p]; src = i.ops[0]
+                if len(P) == 1:
+                    src = octet_bas(src)
+                    if src is None: ko = "forme"; break
+                u = src.upper()
                 if any((fo.ins[k].wmust | fo.ins[k].wmay) & pm for k in range(p + 1, c)): ko = "P écrit avant l'appel"; break
                 lits = LIT.search(fo.ins[c].txt)
                 if lits and any(REG_[x] & pm for x in lits.group(1).split(",")): ko = "P déjà pris"; break
@@ -483,12 +511,12 @@ def essai(F, sites, s, z):
             if ko: break
             res[G.nom] = [rg.get(k, l) for k, l in enumerate(G.ls)]
         if ko: REFUS[ko] += 1; continue
-        if gain > 0 and (best is None or gain > best[0]): best = (gain, res)
+        if (gain > 0 or os.environ.get("V2_ARG_FORCE")) and (best is None or gain > best[0]): best = (gain, res)
     return best
-def passe_regarg(morceaux, asm):
+def passe_regarg(morceaux, asm, pub=None):
     donnees = lambda ls: any(re.match(r"\s+(d[bwl]|dfb)\b", l) for l in ls)
     noms = collections.Counter(n for n, _ in morceaux if n)
-    pub = set(re.findall(r"\bpublic\s+(_\w+)", asm)); mots = collections.Counter(re.findall(r"\b_\w+", re.sub(r";[^\n]*", "", asm)))
+    pub = set(re.findall(r"\bpublic\s+(_\w+)", asm)) if pub is None else pub; mots = collections.Counter(re.findall(r"\b_\w+", re.sub(r";[^\n]*", "", asm)))
     F = {n: Fn(n, ls) for n, ls in morceaux if n and not donnees(ls)}; T = dict(morceaux)
     app = collections.defaultdict(list)
     for n, ls in morceaux:
@@ -497,28 +525,37 @@ def passe_regarg(morceaux, asm):
             if m: app[m.group(1)].append((n, k))
     cibles = [n for n in F if n not in pub and noms[n] == 1 and app[n] and mots[n] == len(app[n]) + 1 and F[n].fo and all(g and g != n and g in F and F[g].fo for g, _ in app[n])]
     STAT["static appelées"] += sum(1 for n in noms if n not in pub and app[n]); STAT["cibles"] += len(cibles)
+    def sites_de(n, s, F):
+        sites = {}; tailles = set()
+        for g in {g: 1 for g, _ in app[n]}:
+            G = F[g]; L = []
+            for k, i in enumerate(G.fo.ins):
+                if i.kind == "op" and i.mn in ("cal", "calr") and i.ops[-1] == n:
+                    e = [x for x in empilages(G, k) if x[0] == s]
+                    if not e: return None
+                    tailles.add(e[0][1]); L.append((k, e[0][2]))
+            sites[G] = L
+        return (sites, tailles.pop()) if len(tailles) == 1 else None
+    def placer(n):
+        cases = []; s = 0
+        while len(cases) < 12:
+            x = sites_de(n, s, F)
+            if x is None: break
+            cases.append((s, x[1])); s += x[1]
+        L = dict(F); N = {}; total = nb_ = ns = 0; ote = []
+        for s, z in cases:
+            if z not in (2, 4): continue
+            d = s - sum(y for x, y in ote if x < s); x = sites_de(n, d, L)
+            if x is None or x[1] != z: continue
+            r = essai(L[n], x[0], d, z)
+            if r is None: continue
+            M = {g: Fn(g, [l for l in ls if l is not None]) for g, ls in r[1].items()}
+            if any(y.fo is None for y in M.values()): REFUS["résultat incompris"] += 1; continue
+            L.update(M); N.update(M); total += r[0]; nb_ += 1; ns += sum(map(len, x[0].values())); ote.append((s, z))
+        return total, N, nb_, ns
     for n in cibles:
-        s = 0
-        for _ in range(12):
-            sites = {}; tailles = set(); ok = True
-            for g in {g for g, _ in app[n]}:
-                G = F[g]; L = []
-                for k, i in enumerate(G.fo.ins):
-                    if i.kind == "op" and i.mn in ("cal", "calr") and i.ops[-1] == n:
-                        e = [x for x in empilages(G, k) if x[0] == s]
-                        if not e: ok = False; break
-                        tailles.add(e[0][1]); L.append((k, e[0][2]))
-                if not ok: break
-                sites[G] = L
-            if not ok or len(tailles) != 1:
-                if s or not ok: REFUS["plus d'argument commun"] += 1
-                break
-            z = tailles.pop()
-            r = essai(F[n], sites, s, z) if z in (2, 4) else None
-            if r is None: s += z; STAT["refusés"] += 1; continue
-            N = {g: Fn(g, [l for l in ls if l is not None]) for g, ls in r[1].items()}
-            if any(x.fo is None for x in N.values()): REFUS["résultat incompris"] += 1; s += z; continue
-            F.update(N); STAT["arguments en registre"] += 1; STAT["sites"] += sum(map(len, sites.values()))
+        a = placer(n)
+        F.update(a[1]); STAT["arguments en registre"] += a[2]; STAT["sites"] += a[3]
     return [(n, F[n].ls if n in F else ls) for n, ls in morceaux]
 
 PASSES = ("arg8", "regarg", "vn", "pp", "idx16", "opt_asm")
@@ -527,12 +564,21 @@ def _opt_asm(ls, nom):
     avant = os.environ.get("V2_OPT_ASM")
     os.environ["V2_OPT_ASM"] = "1"
     try:
-        return O.optimiser(ls, nom)
+        ls = O.optimiser(ls, nom)
+        from opt_compteurs import compteurs
+        from opt_invariants import sortir
+        ls = compteurs(ls, CTX)
+        return sortir(ls, CTX, lambda x: O.optimiser(x, nom))
     finally:
         if avant is None:
             del os.environ["V2_OPT_ASM"]
         else:
             os.environ["V2_OPT_ASM"] = avant
+
+def promo(ls, n):
+    from opt_promo import promouvoir
+    r = promouvoir(ls, CTX)
+    return ls if r is ls or r == ls else _opt_asm(r, n)
 
 def _affiner(M):
     from opt_pp import affiner
@@ -586,7 +632,29 @@ def demandees():
     v = os.environ.get("V2_OPT_MODULE")
     return list(PASSES) if v is None else [p for p in v.split(",") if p]
 
+_DIRECTIVES = {"align", "dw", "db", "dl", "dfb", "dsb", "dsw", "dsl", "public", "extern", "$maximum", "module", "end", "org", "equ"}
+
+def incodables(ls):
+    out = []
+    for l in ls:
+        c = l.split(";")[0]
+        if c[:1] in ("\t", " ") and c.strip() and O._taille(c) is None:
+            m = c.split()
+            if m[0].lower() not in _DIRECTIVES and not (len(m) > 1 and m[1] in ("section", "equ")):
+                out.append(c.strip())
+    return out
+
 def appliquer(asm, tac=None):
+    r = _appliquer(asm, tac)
+    if r is not asm and not os.environ.get("V2_NO_FILET_CODAGE"):
+        faux = incodables(r.split("\n"))
+        if faux and not incodables(asm.split("\n")):
+            STAT["filet codage"] += 1
+            print("avertissement: passes de vitesse abandonnées pour ce module, instruction impossible : " + faux[0], file=sys.stderr)
+            return asm
+    return r
+
+def _appliquer(asm, tac=None):
     passes = demandees()
     if not passes:
         return asm
@@ -619,9 +687,14 @@ def appliquer(asm, tac=None):
         M = [(n, f(ls, n) if code(n, ls) else ls) for n, ls in M]
     if "pp" in passes:
         from opt_pp import passe_cadre
-        M = [(n, passe_cadre(ls, n) if code(n, ls) else ls) for n, ls in M]
+        M = [(n, passe_cadre(promo(ls, n), n) if code(n, ls) else ls) for n, ls in M]
+    if "opt_asm" in passes and not os.environ.get("V2_LTO"):
+        from opt_constantes import passe as constantes
+        M = [(n, constantes(ls, CTX) if code(n, ls) else ls) for n, ls in M]
+    if os.environ.get("V2_LTO"):
+        return "\n".join(l for _, ls in M for l in ls)
     M = [(n, [l.split("\t;@ret ")[0] for l in ls]) for n, ls in M]
-    if os.environ.get("V2_NOMMER") or os.environ.get("V2_CHAUD"):
+    if any(os.environ.get(x) for x in ("V2_NOMMER", "V2_CHAUD", "V2_PLACE")):
         import opt_chaud
         return opt_chaud.finir(M, asm)
     return "\n".join(l for _, ls in M for l in ls)
